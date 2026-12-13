@@ -1,12 +1,12 @@
 ---
 id: SDB-83
 title: Add provenance-tagged team memory and SQLite FTS5 recall with multi-user isolation
-status: in-progress
+status: done
 priority: medium
 labels: [architecture, memory, security]
 blocked_by: [SDB-88]
 created: 2026-12-13T17:36:25Z
-updated: 2026-12-13T19:19:40Z
+updated: 2026-12-13T19:38:46Z
 ---
 
 work-agent answers recurring team questions about architecture, ownership, conventions, and repo quirks across separate Slack threads, but currently retains context only per conversation thread.
@@ -27,7 +27,11 @@ Affected files: src/memory-store.ts, src/memory-tools.ts, src/durable-backend.ts
 
 ## Acceptance criteria
 
-- [ ] Curated Markdown memory files outside WORK_AGENT_CWD load with O_NOFOLLOW and size caps and are demarcated in prompt context as <curated_memory_data>.
-- [ ] SQLite FTS5 memory_items/memory_fts supports sanitized full-text search filtered by kind and provenance.
-- [ ] Non-operator Slack requesters are blocked from mutating curated files or writing operator_stated memories, verified by authorization tests.
-- [ ] Local CLI memory management and full unit/integration tests pass under task ci.
+- [x] Curated Markdown memory files outside WORK_AGENT_CWD load with O_NOFOLLOW and size caps and are demarcated in prompt context as <curated_memory_data>.
+      Evidence: Implemented MemoryStore curated Markdown loading in src/memory-store.ts with O_NOFOLLOW, canonical path validation outside WORK_AGENT_CWD, 32 KiB per-file caps, closing-tag escaping, and pi-durable <curated_memory_data> prompt section; verified by test/memory-store.test.ts and test/config.test.ts (commit cee6ed2).
+- [x] SQLite FTS5 memory_items/memory_fts supports sanitized full-text search filtered by kind and provenance.
+      Evidence: Implemented SQLite FTS5 memory_items/memory_fts schema and sync triggers in src/memory-store.ts with quoted-token sanitizeFtsQuery, escaped LIKE fallback, and kind/provenance/scope filtering; verified by test/memory-store.test.ts (commit cee6ed2).
+- [x] Non-operator Slack requesters are blocked from mutating curated files or writing operator_stated memories, verified by authorization tests.
+      Evidence: Restricted memory_save, memory_forget, and memory_update_curated in src/memory-tools.ts to LOCAL_OPERATOR_ID and SLACK_OPERATOR_USER_IDS; non-operator Slack requesters are rejected with zero DB or file mutation while memory_search returns provenance and trust labels; verified by authorization integration tests in test/memory-store.test.ts (commit cee6ed2).
+- [x] Local CLI memory management and full unit/integration tests pass under task ci.
+      Evidence: Implemented work-agent memory list|search|add|rm across src/local-cli.ts, src/local-control.ts, src/local-protocol.ts, and src/application.ts; full task ci passed (508 pass, 0 fail across 37 files, typecheck, biome, prettier, shellcheck, betterleaks, config-documents) at commit cee6ed2.
