@@ -4,8 +4,9 @@ title: Add operator-only redacted agent_logs tool and opt-in SSRF-safe web_fetch
 status: draft
 priority: low
 labels: [security, ops]
+blocked_by: [SDB-88]
 created: 2026-12-13T17:36:25Z
-updated: 2026-12-13T17:36:25Z
+updated: 2026-12-13T18:41:19Z
 ---
 
 Two focused utility tools from ../agent (src/logs.ts and src/web/tools.ts) useful for self-diagnosis and reading pasted documentation links in Slack, kept strictly guarded:
