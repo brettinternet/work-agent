@@ -1,11 +1,11 @@
 ---
 id: SDB-82
 title: Add one-way operator escalation bridge to Tell and personal agent Inbox
-status: todo
+status: in-progress
 priority: high
 labels: [integration, ops]
 created: 2026-12-13T17:36:25Z
-updated: 2026-12-13T17:36:25Z
+updated: 2026-12-13T18:47:51Z
 ---
 
 work-agent runs on the work host for coworkers in Slack while personal notifications and triage happen through Tell and the personal agent (../agent). Bridging important work-agent events (service errors, automation hits, urgent coworker requests, future Tier-2 approval prompts) directly to the operator without polluting Slack channels closes the loop cleanly.
