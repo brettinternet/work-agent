@@ -10,6 +10,7 @@ import {
   DEFAULT_TIME_GAP_MS,
   formatCompactDuration,
   formatTimeHeader,
+  lastUserTimestamp,
   prependTimeHeader,
 } from "../src/context-time.ts";
 import { DurableAgentBackend } from "../src/durable-backend.ts";
@@ -21,6 +22,19 @@ describe("context-time", () => {
     expect(formatCompactDuration(15 * 60_000)).toBe("15m");
     expect(formatCompactDuration(3 * 3_600_000)).toBe("3h");
     expect(formatCompactDuration(2 * 86_400_000)).toBe("2d");
+  });
+
+  test("lastUserTimestamp uses the most recent timestamp even if entries are out of order", () => {
+    const view = {
+      entries: [
+        { kind: "pi.user", model: [{ timestamp: 300 }] },
+        { kind: "pi.assistant", model: [{ timestamp: 400 }] },
+        { kind: "pi.user", model: [{ timestamp: 200 }] },
+        { kind: "pi.user", model: [{ timestamp: 350 }] },
+      ],
+    } as never;
+
+    expect(lastUserTimestamp(view)).toBe(350);
   });
 
   test("formatTimeHeader emits on first turn, idle gaps >= 15m, and local date rollover, and returns null during active exchanges", () => {
