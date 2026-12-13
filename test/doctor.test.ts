@@ -2,14 +2,14 @@ import { describe, expect, mock, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { join } from "node:path";
 import {
   isPortAvailable,
   probeRunningHealthServer,
   probeRunningLocalSocket,
   runDoctor,
 } from "../src/doctor.ts";
+import { PI_RESOURCE_POLICY_DESCRIPTION } from "../src/durable-backend.ts";
 import { HealthState, type ReadinessStatus, startHealthServer } from "../src/health.ts";
 import { LOCAL_PROTOCOL_VERSION } from "../src/local-protocol.ts";
 
@@ -61,7 +61,7 @@ describe("runDoctor", () => {
     expect(result.diagnostics).toContainEqual({
       status: "pass",
       check: "Pi resources",
-      message: `Agent directory: ${getAgentDir()}. User extensions, skills, and prompt templates are disabled; only mode-approved tools are allowed; brokered commands are off`,
+      message: `State directory: ${valid.WORK_AGENT_SESSION_DIR}. ${PI_RESOURCE_POLICY_DESCRIPTION}; brokered commands are off`,
     });
   });
 
@@ -103,12 +103,9 @@ describe("runDoctor", () => {
   test("fails when the workspace exposes a credential or service-state path", async () => {
     const root = mkdtempSync(join(tmpdir(), "work-agent-doctor-overlap-"));
     const workspace = join(root, "workspace");
-    const agentDirectory = join(root, "pi", "agent");
     mkdirSync(workspace);
-    mkdirSync(agentDirectory, { recursive: true });
     const cases: Array<[string, NodeJS.ProcessEnv]> = [
       ["the user home directory", { WORK_AGENT_CWD: homedir() }],
-      ["the Pi agent directory", { WORK_AGENT_CWD: dirname(agentDirectory) }],
       [
         "WORK_AGENT_SESSION_DIR",
         { WORK_AGENT_CWD: workspace, WORK_AGENT_SESSION_DIR: join(workspace, "sessions") },
@@ -125,10 +122,7 @@ describe("runDoctor", () => {
 
     try {
       for (const [label, environment] of cases) {
-        const result = await runDoctor(
-          { ...valid, ...environment },
-          { ...dependencies(), agentDirectory },
-        );
+        const result = await runDoctor({ ...valid, ...environment }, dependencies());
         expect(result.ok, label).toBe(false);
         expect(result.diagnostics, label).toContainEqual({
           status: "fail",
@@ -156,7 +150,7 @@ describe("runDoctor", () => {
       for (const [label, workspace] of credentialDirectories) {
         const result = await runDoctor(
           { ...valid, WORK_AGENT_CWD: workspace },
-          { ...dependencies(), homeDirectory: fakeHome, agentDirectory: join(root, "agent") },
+          { ...dependencies(), homeDirectory: fakeHome },
         );
         expect(result.ok, label).toBe(false);
         expect(result.diagnostics, label).toContainEqual({
@@ -182,7 +176,6 @@ describe("runDoctor", () => {
         {
           ...dependencies(),
           homeDirectory: fakeHome,
-          agentDirectory: join(root, "agent"),
           githubReady: async () => "gh ready",
         },
       );
@@ -195,7 +188,7 @@ describe("runDoctor", () => {
 
       const disabled = await runDoctor(
         { ...valid, WORK_AGENT_CWD: ghDir },
-        { ...dependencies(), homeDirectory: fakeHome, agentDirectory: join(root, "agent") },
+        { ...dependencies(), homeDirectory: fakeHome },
       );
       expect(disabled.ok).toBe(true);
     } finally {
@@ -269,24 +262,25 @@ describe("runDoctor", () => {
     }
   });
 
-  test("fails when the Pi conversation store is unreadable", async () => {
+  test("fails when WORK_AGENT_SESSION_DIR is a symlink", async () => {
     const root = mkdtempSync(join(tmpdir(), "work-agent-doctor-store-"));
-    const sessionDir = join(root, "sessions");
-    mkdirSync(sessionDir, { recursive: true });
+    const realDir = join(root, "real");
+    const linkDir = join(root, "link");
+    mkdirSync(realDir, { recursive: true });
+    const { symlinkSync } = await import("node:fs");
+    symlinkSync(realDir, linkDir);
     try {
-      writeFileSync(join(sessionDir, "conversations.json"), '{"version":1,"conversations":{"C1"');
       const result = await runDoctor(
         {
           ...valid,
-          WORK_AGENT_SESSION_DIR: sessionDir,
+          WORK_AGENT_SESSION_DIR: linkDir,
         },
         dependencies(),
       );
       expect(result.ok).toBe(false);
       expect(
         result.diagnostics.some(
-          ({ check, message }) =>
-            check === "Session storage" && message.includes("conversation store"),
+          ({ check, status }) => check === "Session storage" && status === "fail",
         ),
       ).toBe(true);
     } finally {

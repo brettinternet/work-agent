@@ -20,6 +20,10 @@ tasks:
     desc: Start Work Agent
     cmd: mise exec bun -- bun run start
 
+  login:
+    desc: Sign in with OpenAI Codex OAuth device flow into private state storage
+    cmd: mise exec bun -- bun src/login.ts
+
   doctor:
     desc: Validate local setup without starting the service
     cmd: mise exec bun -- bun src/doctor-cli.ts

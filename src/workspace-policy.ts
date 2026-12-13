@@ -1,41 +1,46 @@
 import { spawn } from "node:child_process";
-import { accessSync, constants, existsSync, lstatSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs";
 import {
   access as fsAccess,
-  open as fsOpen,
+  mkdir as fsMkdir,
   readdir as fsReaddir,
   readFile as fsReadFile,
   stat as fsStat,
+  writeFile as fsWriteFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import {
-  createFindToolDefinition,
-  createGrepToolDefinition,
-  createLsToolDefinition,
-  createReadToolDefinition,
+  defineExtension,
+  defineTool,
+  type Extension,
+  hook,
+  type ToolExecutionResult,
+  type ToolRegistration,
+  ToolTask,
+} from "@earendil-works/pi-durable";
+import { Type } from "typebox";
+import { isSensitiveRelativePath, sensitivePathGlobs } from "./sensitive-paths.ts";
+import {
   DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_LINES,
   detectSupportedImageMimeTypeFromFile,
-  type FindOperations,
   formatSize,
-  type GrepToolDetails,
-  getAgentDir,
-  type InlineExtension,
-  type LsOperations,
-  type ReadOperations,
-  type ToolDefinition,
+  generateUnifiedPatch,
   truncateHead,
   truncateLine,
-} from "@earendil-works/pi-coding-agent";
-import { isSensitiveRelativePath, sensitivePathGlobs } from "./sensitive-paths.ts";
+} from "./text-format.ts";
 
 const PATH_TOOLS = new Set(["read", "grep", "find", "ls", "edit", "write"]);
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 const NARROW_NO_BREAK_SPACE = "\u202F";
 const DEFAULT_GREP_LIMIT = 100;
+const DEFAULT_FIND_LIMIT = 1_000;
+const DEFAULT_LS_LIMIT = 500;
 const GREP_MAX_LINE_LENGTH = 500;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 const EMPTY_TOOL_OUTPUT = {
   grep: "No matches found",
@@ -49,7 +54,7 @@ const TRAILING_PI_NOTICE = new RegExp(
   `\\n\\n(\\[${PI_NOTICE_PART.source}(?:\\. ${PI_NOTICE_PART.source})*\\])$`,
 );
 
-/** Mirror Pi's tool path normalization so the policy judges the path the tool will actually open. */
+/** Normalize tool paths so the policy judges the exact path the tool will open. */
 function toolPath(path: string): string {
   let normalized = path.replace(UNICODE_SPACES, " ");
   if (normalized.startsWith("@")) normalized = normalized.slice(1);
@@ -83,7 +88,7 @@ async function pathExists(path: string): Promise<boolean> {
   }
 }
 
-/** Mirror Pi's resolveReadPathAsync macOS fallback variants (AM/PM space, NFD, curly quote, NFD+curly). */
+/** Mirror macOS filename fallback variants (AM/PM narrow space, NFD, curly quote, NFD+curly). */
 function readFallbackVariants(absolutePath: string): string[] {
   const amPmVariant = absolutePath.replace(/ (AM|PM)\./gi, `${NARROW_NO_BREAK_SPACE}$1.`);
   const nfdVariant = absolutePath.normalize("NFD");
@@ -109,6 +114,16 @@ function candidateAbsolutePaths(normalizedPath: string, workspace: string): stri
     }
   }
   return candidates;
+}
+
+function resolveReadTarget(rawPath: string, workspace: string): string {
+  const normalized = toolPath(rawPath);
+  const absolutePath = isAbsolute(normalized) ? normalized : resolve(workspace, normalized);
+  if (pathExistsSync(absolutePath)) return absolutePath;
+  for (const variant of readFallbackVariants(absolutePath)) {
+    if (variant !== absolutePath && pathExistsSync(variant)) return variant;
+  }
+  return absolutePath;
 }
 
 function canonicalTarget(absolutePath: string): string | undefined {
@@ -261,11 +276,7 @@ export function filterSensitiveToolOutput(
 }
 
 function resolveCliTool(name: "rg" | "fd"): string {
-  const onPath = Bun.which(name);
-  if (onPath) return onPath;
-  const managed = join(getAgentDir(), "bin", name);
-  if (existsSync(managed)) return managed;
-  return name;
+  return Bun.which(name) ?? name;
 }
 
 function searchRelativeToWorkspace(searchPath: string, workspace: string): string {
@@ -276,66 +287,205 @@ function searchRelativeToWorkspace(searchPath: string, workspace: string): strin
   }
 }
 
-async function* readLocalFileChunks(path: string): AsyncIterable<Uint8Array> {
-  const handle = await fsOpen(path, "r");
-  try {
-    const stats = await handle.stat();
-    const end = stats.isFile() && stats.size > 0 ? stats.size - 1 : undefined;
-    yield* handle.createReadStream({ end, autoClose: false });
-  } finally {
-    await handle.close();
-  }
-}
+function createWorkspaceReadTool(workspace: string): ToolRegistration<any, any> {
+  return defineTool({
+    name: "read",
+    description:
+      "Read the contents of a file inside the workspace. Supports text files and images (png, jpeg, gif, webp). Text output is truncated to 2000 lines or 50KB. Use offset and limit for large files.",
+    parameters: Type.Object(
+      {
+        path: Type.String({ description: "Path to the file to read (relative or absolute)" }),
+        offset: Type.Optional(
+          Type.Integer({
+            minimum: 1,
+            description: "Line number to start reading from (1-indexed)",
+          }),
+        ),
+        limit: Type.Optional(
+          Type.Integer({ minimum: 1, description: "Maximum number of lines to read" }),
+        ),
+      },
+      { additionalProperties: false },
+    ),
+    replay: "safe",
+    async execute({ path: rawPath, offset, limit }, _api, context) {
+      context.abortSignal?.throwIfAborted();
+      assertAllowedWorkspacePath(rawPath, workspace, rawPath);
+      const targetPath = resolveReadTarget(rawPath, workspace);
+      assertAllowedWorkspacePath(targetPath, workspace, rawPath);
 
-function createWorkspaceReadToolDefinition(workspace: string) {
-  const operations: ReadOperations = {
-    access: async (targetPath) => {
-      assertAllowedWorkspacePath(targetPath, workspace);
       await fsAccess(targetPath, constants.R_OK);
+      const stats = await fsStat(targetPath);
+      if (stats.isDirectory()) {
+        throw new Error(`Path is a directory, not a file: ${rawPath}`);
+      }
+
+      const mimeType = await detectSupportedImageMimeTypeFromFile(targetPath);
+      if (mimeType) {
+        if (stats.size > MAX_IMAGE_BYTES) {
+          throw new Error(`Image exceeds ${formatSize(MAX_IMAGE_BYTES)} limit: ${rawPath}`);
+        }
+        const buffer = await fsReadFile(targetPath);
+        return {
+          output: [
+            { type: "text", text: `Read image file [${mimeType}]` },
+            { type: "image", data: buffer.toString("base64"), mimeType },
+          ],
+        };
+      }
+
+      const rawText = await fsReadFile(targetPath, "utf8");
+      const allLines = rawText.split("\n");
+      const totalLines = allLines.length;
+      const startLine = offset ? Math.max(1, Math.floor(offset)) : 1;
+      if (startLine > totalLines) {
+        throw new Error(`Offset ${startLine} is beyond end of file (${totalLines} lines total)`);
+      }
+      const startIndex = startLine - 1;
+      const slice = limit
+        ? allLines.slice(startIndex, startIndex + Math.floor(limit))
+        : allLines.slice(startIndex);
+      const truncation = truncateHead(slice.join("\n"), {
+        maxLines: DEFAULT_MAX_LINES,
+        maxBytes: DEFAULT_MAX_BYTES,
+      });
+
+      let text = truncation.content;
+      if (truncation.firstLineExceedsLimit) {
+        text = `[Line ${startLine} exceeds ${formatSize(DEFAULT_MAX_BYTES)} limit]`;
+      } else if (truncation.truncated) {
+        const endLine = startLine + truncation.outputLines - 1;
+        text += `\n\n[Showing lines ${startLine}-${endLine} of ${totalLines} (${formatSize(DEFAULT_MAX_BYTES)} limit). Use offset=${endLine + 1} to continue.]`;
+      } else if (limit && startIndex + slice.length < totalLines) {
+        const endLine = startLine + slice.length - 1;
+        const remaining = totalLines - endLine;
+        text += `\n\n[${remaining} more lines in file. Use offset=${endLine + 1} to continue.]`;
+      }
+
+      return {
+        output: [{ type: "text", text }],
+        details: truncation.truncated ? { truncated: true, totalLines } : undefined,
+      };
     },
-    readFile: async (targetPath) => {
-      assertAllowedWorkspacePath(targetPath, workspace);
-      return fsReadFile(targetPath);
-    },
-    createReadStream: (targetPath) => {
-      assertAllowedWorkspacePath(targetPath, workspace);
-      return readLocalFileChunks(targetPath);
-    },
-    detectImageMimeType: async (targetPath) => {
-      assertAllowedWorkspacePath(targetPath, workspace);
-      return detectSupportedImageMimeTypeFromFile(targetPath);
-    },
-  };
-  return createReadToolDefinition(workspace, { operations });
+  });
 }
 
-function createWorkspaceLsToolDefinition(workspace: string) {
-  const operations: LsOperations = {
-    exists: async (targetPath) => {
-      assertAllowedWorkspacePath(targetPath, workspace);
-      return pathExists(targetPath);
+function createWorkspaceLsTool(workspace: string): ToolRegistration<any, any> {
+  return defineTool({
+    name: "ls",
+    description:
+      "List directory contents inside the workspace. Entries are sorted alphabetically, with '/' suffix for directories. Includes dotfiles except sensitive paths.",
+    parameters: Type.Object(
+      {
+        path: Type.Optional(
+          Type.String({ description: "Directory to list (default: workspace root)" }),
+        ),
+        limit: Type.Optional(
+          Type.Integer({
+            minimum: 1,
+            description: "Maximum number of entries to return (default: 500)",
+          }),
+        ),
+      },
+      { additionalProperties: false },
+    ),
+    replay: "safe",
+    async execute({ path: rawPath, limit }, _api, context) {
+      context.abortSignal?.throwIfAborted();
+      const inputPath = rawPath ?? ".";
+      const normalized = toolPath(inputPath);
+      const dirPath = isAbsolute(normalized) ? normalized : resolve(workspace, normalized);
+      assertAllowedWorkspacePath(dirPath, workspace, inputPath);
+
+      if (!(await pathExists(dirPath))) {
+        throw new Error(`Path not found: ${inputPath}`);
+      }
+      const stats = await fsStat(dirPath);
+      if (!stats.isDirectory()) {
+        throw new Error(`Not a directory: ${inputPath}`);
+      }
+
+      const rawEntries = await fsReaddir(dirPath);
+      const allowed = rawEntries
+        .filter((entry) => isAllowedWorkspacePath(join(dirPath, entry), workspace))
+        .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+
+      const effectiveLimit = Math.max(1, Math.floor(limit ?? DEFAULT_LS_LIMIT));
+      const results: string[] = [];
+      let entryLimitReached = false;
+
+      for (const entry of allowed) {
+        if (results.length >= effectiveLimit) {
+          entryLimitReached = true;
+          break;
+        }
+        let suffix = "";
+        try {
+          if ((await fsStat(join(dirPath, entry))).isDirectory()) suffix = "/";
+        } catch {
+          continue;
+        }
+        results.push(`${entry}${suffix}`);
+      }
+
+      if (results.length === 0) {
+        return { output: [{ type: "text", text: EMPTY_TOOL_OUTPUT.ls }] };
+      }
+
+      const truncation = truncateHead(results.join("\n"), {
+        maxLines: Number.MAX_SAFE_INTEGER,
+        maxBytes: DEFAULT_MAX_BYTES,
+      });
+      let text = truncation.content;
+      const notices: string[] = [];
+      if (entryLimitReached) {
+        notices.push(
+          `${effectiveLimit} entries limit reached. Use limit=${effectiveLimit * 2} for more`,
+        );
+      }
+      if (truncation.truncated) {
+        notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached`);
+      }
+      if (notices.length > 0) text += `\n\n[${notices.join(". ")}]`;
+
+      return { output: [{ type: "text", text }] };
     },
-    stat: async (targetPath) => {
-      assertAllowedWorkspacePath(targetPath, workspace);
-      return fsStat(targetPath);
-    },
-    readdir: async (dirPath) => {
-      assertAllowedWorkspacePath(dirPath, workspace);
-      const entries = await fsReaddir(dirPath);
-      return entries.filter((entry) => isAllowedWorkspacePath(join(dirPath, entry), workspace));
-    },
-  };
-  return createLsToolDefinition(workspace, { operations });
+  });
 }
 
-function createWorkspaceFindToolDefinition(workspace: string) {
-  const operations: FindOperations = {
-    exists: async (targetPath) => {
-      assertAllowedWorkspacePath(targetPath, workspace);
-      return pathExists(targetPath);
-    },
-    glob: async (pattern, searchPath, { limit }) => {
-      assertAllowedWorkspacePath(searchPath, workspace);
+function createWorkspaceFindTool(workspace: string): ToolRegistration<any, any> {
+  return defineTool({
+    name: "find",
+    description:
+      "Search for files by glob pattern inside the workspace. Respects .gitignore and excludes sensitive paths.",
+    parameters: Type.Object(
+      {
+        pattern: Type.String({
+          description: "Glob pattern to match files, e.g. '*.ts' or 'src/**/*.json'",
+        }),
+        path: Type.Optional(
+          Type.String({ description: "Directory to search in (default: workspace root)" }),
+        ),
+        limit: Type.Optional(
+          Type.Integer({ minimum: 1, description: "Maximum number of results (default: 1000)" }),
+        ),
+      },
+      { additionalProperties: false },
+    ),
+    replay: "safe",
+    async execute({ pattern, path: rawPath, limit }, _api, context) {
+      const signal = context.abortSignal;
+      signal?.throwIfAborted();
+      const inputPath = rawPath ?? ".";
+      const normalized = toolPath(inputPath);
+      const searchPath = isAbsolute(normalized) ? normalized : resolve(workspace, normalized);
+      assertAllowedWorkspacePath(searchPath, workspace, inputPath);
+
+      if (!(await pathExists(searchPath))) {
+        throw new Error(`Path not found: ${inputPath}`);
+      }
+
+      const effectiveLimit = Math.max(1, Math.floor(limit ?? DEFAULT_FIND_LIMIT));
       const fdPath = resolveCliTool("fd");
       const args = ["--color=never", "--hidden"];
 
@@ -370,12 +520,19 @@ function createWorkspaceFindToolDefinition(workspace: string) {
       }
       args.push("--", effectivePattern, searchPath);
 
-      return new Promise<string[]>((resolvePromise, rejectPromise) => {
+      const rawResults = await new Promise<string[]>((resolvePromise, rejectPromise) => {
         const child = spawn(fdPath, args, { stdio: ["ignore", "pipe", "pipe"] });
         const rl = createInterface({ input: child.stdout });
         let stderr = "";
         const results: string[] = [];
         let stoppedEarly = false;
+        let aborted = false;
+
+        const onAbort = () => {
+          aborted = true;
+          if (!child.killed) child.kill();
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
 
         child.stderr?.on("data", (chunk) => {
           stderr += chunk.toString();
@@ -390,20 +547,28 @@ function createWorkspaceFindToolDefinition(workspace: string) {
             ? normalizedCandidate
             : resolve(searchPath, normalizedCandidate);
           if (!isAllowedWorkspacePath(candidatePath, workspace)) return;
-          results.push(line);
-          if (results.length >= limit) {
+          const rel = relative(searchPath, candidatePath).replace(/\\/g, "/");
+          const formatted = line.endsWith("/") ? `${rel}/` : rel;
+          results.push(formatted);
+          if (results.length >= effectiveLimit) {
             stoppedEarly = true;
             if (!child.killed) child.kill();
           }
         });
 
         child.on("error", (error) => {
+          signal?.removeEventListener("abort", onAbort);
           rl.close();
           rejectPromise(new Error(`Failed to run fd: ${error.message}`));
         });
 
         child.on("close", (code) => {
+          signal?.removeEventListener("abort", onAbort);
           rl.close();
+          if (aborted) {
+            rejectPromise(new Error("Operation aborted"));
+            return;
+          }
           if (!stoppedEarly && code !== 0 && results.length === 0) {
             const errorMsg = stderr.trim() || `fd exited with code ${code}`;
             rejectPromise(new Error(errorMsg));
@@ -412,9 +577,28 @@ function createWorkspaceFindToolDefinition(workspace: string) {
           resolvePromise(results);
         });
       });
+
+      if (rawResults.length === 0) {
+        return { output: [{ type: "text", text: EMPTY_TOOL_OUTPUT.find }] };
+      }
+
+      const truncation = truncateHead(rawResults.join("\n"), {
+        maxLines: Number.MAX_SAFE_INTEGER,
+        maxBytes: DEFAULT_MAX_BYTES,
+      });
+      let text = truncation.content;
+      const notices: string[] = [];
+      if (rawResults.length >= effectiveLimit) {
+        notices.push(`${effectiveLimit} results limit reached`);
+      }
+      if (truncation.truncated) {
+        notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached`);
+      }
+      if (notices.length > 0) text += `\n\n[${notices.join(". ")}]`;
+
+      return { output: [{ type: "text", text }] };
     },
-  };
-  return createFindToolDefinition(workspace, { operations });
+  });
 }
 
 function decodeRgText(data: { text?: unknown; bytes?: unknown } | undefined): string {
@@ -423,17 +607,40 @@ function decodeRgText(data: { text?: unknown; bytes?: unknown } | undefined): st
   return "";
 }
 
-function createWorkspaceGrepToolDefinition(workspace: string) {
-  const base = createGrepToolDefinition(workspace);
-  const tool: typeof base = {
-    ...base,
+function createWorkspaceGrepTool(workspace: string): ToolRegistration<any, any> {
+  return defineTool({
+    name: "grep",
+    description:
+      "Search file contents for a pattern inside the workspace using ripgrep. Returns matching lines with file paths and line numbers. Respects .gitignore and excludes sensitive paths.",
+    parameters: Type.Object(
+      {
+        pattern: Type.String({ description: "Search pattern (regex or literal string)" }),
+        path: Type.Optional(
+          Type.String({ description: "Directory or file to search (default: workspace root)" }),
+        ),
+        glob: Type.Optional(
+          Type.String({ description: "Filter files by glob pattern, e.g. '*.ts'" }),
+        ),
+        ignoreCase: Type.Optional(Type.Boolean({ description: "Case-insensitive search" })),
+        literal: Type.Optional(
+          Type.Boolean({ description: "Treat pattern as literal string instead of regex" }),
+        ),
+        context: Type.Optional(
+          Type.Integer({ minimum: 0, description: "Lines of context before and after each match" }),
+        ),
+        limit: Type.Optional(
+          Type.Integer({ minimum: 1, description: "Maximum number of matches (default: 100)" }),
+        ),
+      },
+      { additionalProperties: false },
+    ),
+    replay: "safe",
     async execute(
-      _toolCallId,
-      { pattern, path: searchDir, glob, ignoreCase, literal, context, limit },
-      signal,
-      _onUpdate,
+      { pattern, path: searchDir, glob, ignoreCase, literal, context: contextLines, limit },
+      _api,
       ctx,
     ) {
+      const signal = ctx.abortSignal;
       return new Promise((resolvePromise, rejectPromise) => {
         if (signal?.aborted) {
           rejectPromise(new Error("Operation aborted"));
@@ -450,12 +657,11 @@ function createWorkspaceGrepToolDefinition(workspace: string) {
         (async () => {
           try {
             const rgPath = resolveCliTool("rg");
-            const effectiveCwd = ctx?.cwd || workspace;
             const rawSearch = searchDir || ".";
             const normalizedSearch = toolPath(rawSearch);
             const searchPath = isAbsolute(normalizedSearch)
               ? normalizedSearch
-              : resolve(effectiveCwd, normalizedSearch);
+              : resolve(workspace, normalizedSearch);
             assertAllowedWorkspacePath(searchPath, workspace, rawSearch);
 
             let isDirectory: boolean;
@@ -467,7 +673,9 @@ function createWorkspaceGrepToolDefinition(workspace: string) {
             }
 
             const contextValue =
-              context && context > 0 ? Math.min(Math.floor(context), Number.MAX_SAFE_INTEGER) : 0;
+              contextLines && contextLines > 0
+                ? Math.min(Math.floor(contextLines), Number.MAX_SAFE_INTEGER)
+                : 0;
             const effectiveLimit = Math.max(1, Math.floor(limit ?? DEFAULT_GREP_LIMIT));
             const formatPath = (filePath: string) => {
               if (isDirectory) {
@@ -483,7 +691,6 @@ function createWorkspaceGrepToolDefinition(workspace: string) {
             if (glob) args.push("--glob", glob.replace(/^(!?)(?:\.\/)+/, "$1"));
             if (contextValue > 0) args.push("--context", String(contextValue));
 
-            // Exclude sensitive paths after any user glob so sensitive files are never opened.
             if (isDirectory) {
               const searchRel = searchRelativeToWorkspace(searchPath, workspace);
               for (const excludeGlob of sensitivePathGlobs(searchRel)) {
@@ -619,8 +826,7 @@ function createWorkspaceGrepToolDefinition(workspace: string) {
               if (matchCount === 0) {
                 settle(() =>
                   resolvePromise({
-                    content: [{ type: "text", text: EMPTY_TOOL_OUTPUT.grep }],
-                    details: undefined,
+                    output: [{ type: "text", text: EMPTY_TOOL_OUTPUT.grep }],
                   }),
                 );
                 return;
@@ -630,29 +836,24 @@ function createWorkspaceGrepToolDefinition(workspace: string) {
               truncation.totalLines = outputLineCount;
               truncation.totalBytes = outputBytes - 1;
               let output = truncation.content;
-              const details: GrepToolDetails = {};
               const notices: string[] = [];
               if (matchLimitReached) {
                 notices.push(
                   `${effectiveLimit} matches limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`,
                 );
-                details.matchLimitReached = effectiveLimit;
               }
               if (truncation.truncated) {
                 notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached`);
-                details.truncation = truncation;
               }
               if (linesTruncated) {
                 notices.push(
                   `Some lines truncated to ${GREP_MAX_LINE_LENGTH} chars. Use read tool to see full lines`,
                 );
-                details.linesTruncated = true;
               }
               if (notices.length > 0) output += `\n\n[${notices.join(". ")}]`;
               settle(() =>
                 resolvePromise({
-                  content: [{ type: "text", text: output }],
-                  details: Object.keys(details).length > 0 ? details : undefined,
+                  output: [{ type: "text", text: output }],
                 }),
               );
             });
@@ -662,73 +863,194 @@ function createWorkspaceGrepToolDefinition(workspace: string) {
         })();
       });
     },
-  };
-  return tool;
+  });
+}
+
+function createWorkspaceEditTool(workspace: string): ToolRegistration<any, any> {
+  return defineTool({
+    name: "edit",
+    description:
+      "Edit a single file inside the workspace using exact text replacement. Every oldText must match a unique, non-overlapping region of the original file.",
+    parameters: Type.Object(
+      {
+        path: Type.String({ description: "Path to the file to edit (relative or absolute)" }),
+        edits: Type.Array(
+          Type.Object(
+            {
+              oldText: Type.String({ description: "Exact text to replace (must be unique)" }),
+              newText: Type.String({ description: "Replacement text" }),
+            },
+            { additionalProperties: false },
+          ),
+          { minItems: 1, description: "One or more targeted non-overlapping replacements" },
+        ),
+      },
+      { additionalProperties: false },
+    ),
+    replay: "unsafe",
+    async execute({ path: rawPath, edits }, _api, context) {
+      context.abortSignal?.throwIfAborted();
+      const normalized = toolPath(rawPath);
+      const targetPath = isAbsolute(normalized) ? normalized : resolve(workspace, normalized);
+      assertAllowedWorkspacePath(targetPath, workspace, rawPath);
+
+      const original = await fsReadFile(targetPath, "utf8");
+      const matches: Array<{ start: number; end: number; newText: string }> = [];
+
+      for (const edit of edits) {
+        if (!edit.oldText) {
+          throw new Error("edit oldText must not be empty");
+        }
+        const first = original.indexOf(edit.oldText);
+        if (first < 0) {
+          throw new Error(`Could not find exact oldText in ${rawPath}`);
+        }
+        if (original.indexOf(edit.oldText, first + 1) >= 0) {
+          throw new Error(`oldText matched multiple locations in ${rawPath}; provide more context`);
+        }
+        matches.push({ start: first, end: first + edit.oldText.length, newText: edit.newText });
+      }
+
+      matches.sort((a, b) => a.start - b.start);
+      for (let i = 1; i < matches.length; i++) {
+        if (matches[i]!.start < matches[i - 1]!.end) {
+          throw new Error("Overlapping edits are not allowed");
+        }
+      }
+
+      let updated = original;
+      for (let i = matches.length - 1; i >= 0; i--) {
+        const m = matches[i]!;
+        updated = updated.slice(0, m.start) + m.newText + updated.slice(m.end);
+      }
+
+      if (updated === original) {
+        throw new Error(`No changes made to ${rawPath}`);
+      }
+
+      await fsWriteFile(targetPath, updated, "utf8");
+      const rel = relative(realpathSync(workspace), realpathSync(targetPath)).replace(/\\/g, "/");
+      const patch = generateUnifiedPatch(rel, original, updated);
+      return {
+        output: [{ type: "text", text: patch || `Updated ${rawPath}` }],
+        details: { path: rel, edits: edits.length },
+      };
+    },
+  });
+}
+
+function createWorkspaceWriteTool(workspace: string): ToolRegistration<any, any> {
+  return defineTool({
+    name: "write",
+    description:
+      "Write content to a file inside the workspace. Creates the file and parent directories if they do not exist, or overwrites an existing file.",
+    parameters: Type.Object(
+      {
+        path: Type.String({ description: "Path to the file to write (relative or absolute)" }),
+        content: Type.String({ description: "Content to write to the file" }),
+      },
+      { additionalProperties: false },
+    ),
+    replay: "unsafe",
+    async execute({ path: rawPath, content }, _api, context) {
+      context.abortSignal?.throwIfAborted();
+      const normalized = toolPath(rawPath);
+      const targetPath = isAbsolute(normalized) ? normalized : resolve(workspace, normalized);
+      assertAllowedWorkspacePath(targetPath, workspace, rawPath);
+      const parentDir = dirname(targetPath);
+      assertAllowedWorkspacePath(parentDir, workspace, rawPath);
+
+      await fsMkdir(parentDir, { recursive: true });
+      // Re-verify after directory creation in case of symlink races.
+      assertAllowedWorkspacePath(targetPath, workspace, rawPath);
+      await fsWriteFile(targetPath, content, "utf8");
+
+      const bytes = Buffer.byteLength(content, "utf8");
+      return {
+        output: [{ type: "text", text: `Successfully wrote ${bytes} bytes to ${rawPath}` }],
+        details: { bytes },
+      };
+    },
+  });
 }
 
 export function createWorkspaceTools(
   workspace: string,
   allowedTools?: readonly string[],
-): ToolDefinition<any, any>[] {
+): ToolRegistration<any, any>[] {
   const allowed = allowedTools ? new Set(allowedTools) : undefined;
-  const tools: ToolDefinition<any, any>[] = [];
+  const tools: ToolRegistration<any, any>[] = [];
   if (!allowed || allowed.has("read")) {
-    tools.push(createWorkspaceReadToolDefinition(workspace) as ToolDefinition<any, any>);
+    tools.push(createWorkspaceReadTool(workspace));
   }
   if (!allowed || allowed.has("grep")) {
-    tools.push(createWorkspaceGrepToolDefinition(workspace) as ToolDefinition<any, any>);
+    tools.push(createWorkspaceGrepTool(workspace));
   }
   if (!allowed || allowed.has("find")) {
-    tools.push(createWorkspaceFindToolDefinition(workspace) as ToolDefinition<any, any>);
+    tools.push(createWorkspaceFindTool(workspace));
   }
   if (!allowed || allowed.has("ls")) {
-    tools.push(createWorkspaceLsToolDefinition(workspace) as ToolDefinition<any, any>);
+    tools.push(createWorkspaceLsTool(workspace));
+  }
+  if (allowed?.has("edit")) {
+    tools.push(createWorkspaceEditTool(workspace));
+  }
+  if (allowed?.has("write")) {
+    tools.push(createWorkspaceWriteTool(workspace));
   }
   return tools;
+}
+
+export function checkWorkspaceToolCall(
+  workspace: string,
+  toolName: string,
+  input: Record<string, unknown>,
+  allowedTools?: ReadonlySet<string>,
+): { block: string } | undefined {
+  if (allowedTools && !allowedTools.has(toolName)) {
+    return { block: `Tool is not allowed for the Slack service: ${toolName}` };
+  }
+  if (!PATH_TOOLS.has(toolName)) return undefined;
+  const path = typeof input.path === "string" ? input.path : ".";
+  if (!isPathInWorkspace(path, workspace)) {
+    return { block: `Path is outside the configured workspace: ${path}` };
+  }
+  if (isSensitiveWorkspacePath(path, workspace)) {
+    return { block: "Access to sensitive workspace paths is blocked" };
+  }
+  return undefined;
 }
 
 export function workspacePolicy(
   workspace: string,
   allowedTools?: readonly string[],
-): InlineExtension {
+): Extension<ToolRegistration<any, any>> {
   const allowed = allowedTools ? new Set(allowedTools) : undefined;
-  return {
+  return defineExtension({
     name: "slack-workspace-policy",
-    factory: (pi) => {
-      if (typeof pi.registerTool === "function") {
-        for (const tool of createWorkspaceTools(workspace, allowedTools)) {
-          pi.registerTool(tool);
-        }
-      }
-      pi.on("tool_call", (event) => {
-        if (allowed && !allowed.has(event.toolName)) {
-          return {
-            block: true,
-            reason: `Tool is not allowed for the Slack service: ${event.toolName}`,
-          };
-        }
-        if (!PATH_TOOLS.has(event.toolName)) return;
-        const input = event.input as { path?: unknown };
-        const path = typeof input.path === "string" ? input.path : ".";
-        if (!isPathInWorkspace(path, workspace)) {
-          return { block: true, reason: `Path is outside the configured workspace: ${path}` };
-        }
-        if (isSensitiveWorkspacePath(path, workspace)) {
-          return { block: true, reason: "Access to sensitive workspace paths is blocked" };
-        }
-      });
-      pi.on("tool_result", (event) => {
-        if (!PATH_TOOLS.has(event.toolName)) return;
-        const input = event.input as { path?: unknown };
-        let blocked = false;
-        const content = event.content.map((item) => {
-          if (item.type !== "text") return item;
-          const filtered = filterSensitiveToolOutput(event.toolName, input, item.text, workspace);
-          blocked ||= filtered.blocked;
-          return { ...item, text: filtered.text };
-        });
-        return blocked ? { content } : undefined;
-      });
-    },
-  };
+    tools: createWorkspaceTools(workspace, allowedTools),
+    hooks: [
+      hook(ToolTask, {
+        beforeTool(call) {
+          return checkWorkspaceToolCall(workspace, call.name, call.arguments, allowed);
+        },
+        afterTool(call, result): ToolExecutionResult | undefined {
+          if (!PATH_TOOLS.has(call.name) || !result.output) return undefined;
+          let blocked = false;
+          const output = result.output.map((item) => {
+            if (item.type !== "text") return item;
+            const filtered = filterSensitiveToolOutput(
+              call.name,
+              call.arguments as { path?: unknown },
+              item.text,
+              workspace,
+            );
+            blocked ||= filtered.blocked;
+            return { ...item, text: filtered.text };
+          });
+          return blocked ? { ...result, output } : undefined;
+        },
+      }),
+    ],
+  });
 }

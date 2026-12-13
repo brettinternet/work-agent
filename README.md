@@ -27,7 +27,7 @@ Create the Slack app:
 3. Install the app. Reinstall after any manifest change.
 4. Copy the bot token (`xoxb-…`) and app token (`xapp-…`).
 
-Socket Mode means no public endpoint. Authenticate Pi (`pi`, `/login`, pick a model), then:
+Socket Mode means no public endpoint. Configure a model provider (`WORK_AGENT_PROVIDER` + API key, or `WORK_AGENT_PROVIDER=openai-codex` with `task login`), then:
 
 ```sh
 cp .env.example .env   # tokens, absolute WORK_AGENT_CWD, SLACK_ALLOWED_USER_IDS
@@ -39,9 +39,9 @@ All settings are in [`.env.example`](.env.example). Run `task doctor` after any 
 
 ## Backend
 
-Work Agent runs Pi in-process (`WORK_AGENT_BACKEND=pi`, the default and only supported backend).
+Work Agent runs the durable Pi harness (`@earendil-works/pi-durable`) in-process (`WORK_AGENT_BACKEND=pi`, the default and only supported backend) with SQLite persistence (`owner.sqlite`, `session.sqlite`, `app.sqlite`) inside the private state directory shown by `task doctor`.
 
-Model settings, `models.json`, and `auth.json` come from the Pi agent directory shown by `task doctor`. Its extensions, skills, and prompt templates are not loaded. Tools are limited by `WORK_AGENT_MODE` and `WORK_AGENT_COMMAND_MODE`, checked again on every call.
+Select the provider, model, and thinking level with `WORK_AGENT_PROVIDER` (`anthropic`, `openai`, `openai-codex`, `openrouter`, `google`, or `faux`), `WORK_AGENT_MODEL`, and `WORK_AGENT_THINKING`. For `openai-codex`, run `task login` in an interactive terminal to save OAuth credentials privately in the state directory. Only explicitly registered mode-approved tools are loaded; tools are limited by `WORK_AGENT_MODE` and `WORK_AGENT_COMMAND_MODE`, checked again on every call.
 
 | Mode       | Tools                                                    |
 | ---------- | -------------------------------------------------------- |
@@ -322,17 +322,16 @@ Image: `ghcr.io/brettinternet/work-agent` (`main`, `sha-…`, `v*`; amd64 and ar
 ```sh
 export SLACK_BOT_TOKEN=xoxb-... SLACK_APP_TOKEN=xapp-... SLACK_ALLOWED_USER_IDS=U0123
 export WORK_AGENT_WORKSPACE=/abs/repo
-export WORK_AGENT_PI_AGENT_DIR="$HOME/.pi/agent"   # from task doctor
+export WORK_AGENT_PROVIDER=anthropic ANTHROPIC_API_KEY=sk-ant-...
 docker compose up -d                                # or: docker compose build first
 docker compose logs -f agent
 docker compose exec agent bun src/local-cli.ts sessions
 ```
 
-| Path                  | Holds                               | Mount                  |
-| --------------------- | ----------------------------------- | ---------------------- |
-| `/workspace`          | Repo(s) for the agent               | Read-only by default   |
-| `/config/pi-agent`    | Pi auth and models (locks, refresh) | Writable               |
-| `/var/lib/work-agent` | Sessions, socket, checkpoints       | Writable, one instance |
+| Path                  | Holds                                     | Mount                  |
+| --------------------- | ----------------------------------------- | ---------------------- |
+| `/workspace`          | Repo(s) for the agent                     | Read-only by default   |
+| `/var/lib/work-agent` | SQLite durable state, auth, socket, state | Writable, one instance |
 
 Writes need both `WORK_AGENT_MODE=read-write` and `WORK_AGENT_WORKSPACE_READ_ONLY=false`. Don't mount the Docker socket, your home directory, or credentials under `/workspace`. Health is published on host loopback only.
 

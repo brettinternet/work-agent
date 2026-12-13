@@ -1,25 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { constants, realpathSync } from "node:fs";
-import { access, lstat, readFile, stat } from "node:fs/promises";
+import { access, lstat, stat } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type {
-  AuthOperationOptions,
-  Credential,
-  CredentialInfo,
-  CredentialStore,
-} from "@earendil-works/pi-ai";
-import {
-  getAgentDir,
-  ModelRuntime,
-  readStoredCredential,
-  SettingsManager,
-} from "@earendil-works/pi-coding-agent";
 import { WebClient } from "@slack/web-api";
 import { z } from "zod";
 import { type Config, loadConfig } from "./config.ts";
-import { isConversationStoreCorrupt } from "./conversation-store.ts";
+import { PI_RESOURCE_POLICY_DESCRIPTION } from "./durable-backend.ts";
 import {
   checkInboxReadiness,
   checkTellReadiness,
@@ -36,7 +24,7 @@ import {
   MAX_LOCAL_FRAME_BYTES,
 } from "./local-protocol.ts";
 import { McpContextProvider } from "./mcp-context.ts";
-import { defaultSessionDirectory, PI_RESOURCE_POLICY_DESCRIPTION } from "./pi-backend.ts";
+import { checkModelReadiness } from "./models.ts";
 
 export type DoctorStatus = "pass" | "fail" | "warning";
 
@@ -69,13 +57,13 @@ interface DoctorDependencies {
   tellReady?: (config: TellEscalationConfig) => Promise<TellReadinessResult>;
   inboxReady?: (config: InboxEscalationConfig) => Promise<InboxReadinessResult>;
   homeDirectory?: string;
-  agentDirectory?: string;
 }
 
 export interface BackendReadinessChecks {
   pi?: (workspace: string) => Promise<string>;
   github?: () => Promise<string>;
   mcpProvider?: McpContextProvider;
+  environment?: NodeJS.ProcessEnv;
 }
 
 const REQUIRED_SETTINGS = [
@@ -134,14 +122,12 @@ async function workspaceContains(workspace: string, protectedPath: string): Prom
 export async function workspaceCredentialOverlap(
   config: Config,
   homeDirectory = homedir(),
-  agentDirectory = getAgentDir(),
   environment: NodeJS.ProcessEnv = process.env,
 ): Promise<string | undefined> {
   const ghConfigDir = environment.GH_CONFIG_DIR?.trim();
   const xdgConfigHome = environment.XDG_CONFIG_HOME?.trim();
   const protectedPaths: Array<[string, string]> = [
     ["the user home directory", homeDirectory],
-    ["the Pi agent directory", agentDirectory],
     ["the Codex credential directory", join(homeDirectory, ".codex")],
     ["the Claude credential directory", join(homeDirectory, ".claude")],
     ["the default Pi agent directory", join(homeDirectory, ".pi", "agent")],
@@ -160,7 +146,7 @@ export async function workspaceCredentialOverlap(
           ],
         ]
       : []),
-    ["WORK_AGENT_SESSION_DIR", sessionDirectory(config)],
+    ["WORK_AGENT_SESSION_DIR", config.durableStateDir],
     ["the local control socket directory", dirname(config.socketPath)],
     ["the service environment file", join(homeDirectory, ".config", "work-agent", "service.env")],
     ...(config.escalation?.inbox
@@ -175,18 +161,12 @@ export async function workspaceCredentialOverlap(
   return undefined;
 }
 
-function sessionDirectory(config: Config): string {
-  return config.sessionDir ?? defaultSessionDirectory(config.workspace);
-}
-
-function conversationStorePath(config: Config): string {
-  return join(sessionDirectory(config), "conversations.json");
-}
-
 async function checkSessionPath(config: Config): Promise<void> {
-  const existing = await nearestExistingPath(sessionDirectory(config));
-  const metadata = await stat(existing);
-  if (!metadata.isDirectory()) throw new Error("an existing path component is not a directory");
+  const existing = await nearestExistingPath(config.durableStateDir);
+  const metadata = await lstat(existing);
+  if (metadata.isSymbolicLink() || !metadata.isDirectory()) {
+    throw new Error("an existing path component is not a directory");
+  }
   await access(existing, constants.W_OK | constants.X_OK);
 }
 
@@ -314,45 +294,13 @@ export async function probeRunningLocalSocket(path: string): Promise<boolean> {
   });
 }
 
-class ReadOnlyPiCredentials implements CredentialStore {
-  constructor(private readonly authPath: string) {}
-
-  async read(providerId: string, options?: AuthOperationOptions): Promise<Credential | undefined> {
-    options?.signal?.throwIfAborted();
-    return readStoredCredential(providerId, this.authPath);
-  }
-
-  async list(options?: AuthOperationOptions): Promise<readonly CredentialInfo[]> {
-    options?.signal?.throwIfAborted();
-    let contents: string;
-    try {
-      contents = await readFile(this.authPath, "utf8");
-    } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
-      throw error;
-    }
-    const stored = JSON.parse(contents) as Record<string, { type?: unknown }>;
-    return Object.entries(stored)
-      .filter((entry): entry is [string, { type: "api_key" | "oauth" }] =>
-        ["api_key", "oauth"].includes(String(entry[1]?.type)),
-      )
-      .map(([providerId, credential]) => ({ providerId, type: credential.type }));
-  }
-
-  async modify(): Promise<Credential | undefined> {
-    throw new Error("Doctor credential storage is read-only");
-  }
-
-  async delete(): Promise<void> {
-    throw new Error("Doctor credential storage is read-only");
-  }
-}
-
 export async function checkBackendReadiness(
   config: Config,
   checks: BackendReadinessChecks = {},
 ): Promise<string> {
-  const base = await (checks.pi ?? checkPiReadiness)(config.workspace);
+  const base = checks.pi
+    ? await checks.pi(config.workspace)
+    : await checkPiReadiness(config, checks.environment);
   const github = config.github ? `; ${await (checks.github ?? checkGithubReadiness)()}` : "";
   if (!config.mcp) return base + github;
   const provider = checks.mcpProvider ?? new McpContextProvider(config.mcp.config);
@@ -364,42 +312,11 @@ export async function checkBackendReadiness(
   }
 }
 
-export async function checkPiReadiness(workspace: string): Promise<string> {
-  const agentDir = getAgentDir();
-  const authPath = join(agentDir, "auth.json");
-  const settings = SettingsManager.create(workspace, agentDir, { projectTrusted: false });
-  const settingsErrors = settings.drainErrors();
-  if (settingsErrors.length > 0)
-    throw new Error("Pi settings could not be read; run `pi` to repair them");
-
-  const runtime = await ModelRuntime.create({
-    credentials: new ReadOnlyPiCredentials(authPath),
-    modelsPath: join(agentDir, "models.json"),
-    refreshOnCreate: false,
-  });
-  const runtimeError = runtime.getError();
-  if (runtimeError) throw new Error("Pi model configuration is invalid; run `pi` to repair it");
-
-  const provider = settings.getDefaultProvider();
-  const modelId = settings.getDefaultModel();
-  if ((provider && !modelId) || (!provider && modelId)) {
-    throw new Error("Pi's default provider/model setting is incomplete; select a model in `pi`");
-  }
-
-  if (provider && modelId) {
-    if (!runtime.getModel(provider, modelId)) {
-      throw new Error("Pi's default model is unavailable; select another model in `pi`");
-    }
-    const auth = await runtime.checkAuth(provider, { signal: AbortSignal.timeout(10_000) });
-    if (!auth)
-      throw new Error(`Pi authentication is missing for ${provider}; run \`pi\` and /login`);
-    return `Pi model ${provider}/${modelId} has local ${auth.type} authentication`;
-  }
-
-  const available = await runtime.getAvailable(undefined, { signal: AbortSignal.timeout(10_000) });
-  const model = available[0];
-  if (!model) throw new Error("No authenticated Pi model is available; run `pi` and /login");
-  return `Pi model ${model.provider}/${model.id} is available`;
+export async function checkPiReadiness(
+  config: Config,
+  environment: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  return checkModelReadiness(config.modelSelection, config.durableStateDir, environment);
 }
 
 export async function runDoctor(
@@ -470,7 +387,6 @@ export async function runDoctor(
     const overlap = await workspaceCredentialOverlap(
       config,
       dependencies.homeDirectory,
-      dependencies.agentDirectory,
       environment,
     );
     diagnostic(
@@ -492,23 +408,18 @@ export async function runDoctor(
 
   try {
     await checkSessionPath(config);
-    diagnostic(diagnostics, "pass", "Session storage", "Pi session storage is writable");
+    diagnostic(
+      diagnostics,
+      "pass",
+      "Session storage",
+      "Pi durable SQLite state storage is writable",
+    );
   } catch {
     diagnostic(
       diagnostics,
       "fail",
       "Session storage",
-      "WORK_AGENT_SESSION_DIR must be a creatable, writable directory",
-    );
-  }
-
-  const storePath = conversationStorePath(config);
-  if (isConversationStoreCorrupt(storePath)) {
-    diagnostic(
-      diagnostics,
-      "fail",
-      "Session storage",
-      `Pi conversation store at ${storePath} is unreadable; restore it from backup or let the service quarantine it and start fresh`,
+      "WORK_AGENT_SESSION_DIR must be a creatable, writable, non-symlink directory",
     );
   }
 
@@ -646,13 +557,14 @@ export async function runDoctor(
     diagnostics,
     "pass",
     "Pi resources",
-    `Agent directory: ${getAgentDir()}. ${PI_RESOURCE_POLICY_DESCRIPTION}; brokered commands are ${config.agentCommandMode}`,
+    `State directory: ${config.durableStateDir}. ${PI_RESOURCE_POLICY_DESCRIPTION}; brokered commands are ${config.agentCommandMode}`,
   );
 
   try {
     const message = await checkBackendReadiness(config, {
       pi: dependencies.piReady,
       github: dependencies.githubReady,
+      environment,
     });
     diagnostic(diagnostics, "pass", "Pi readiness", message);
   } catch (error) {

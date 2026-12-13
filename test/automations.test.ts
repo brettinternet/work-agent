@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { slackAutomationTool } from "../src/automation-tool.ts";
 import {
   type Automation,
@@ -412,15 +413,14 @@ describe("automations", () => {
       },
       cancel: () => {},
     }));
-    let execute!: (id: string, params: unknown, signal?: AbortSignal) => Promise<unknown>;
-    if (typeof extension === "function") throw new Error("Unexpected extension factory");
-    extension.factory({
-      registerTool: (tool: { execute: typeof execute }) => {
-        execute = tool.execute;
-      },
-    } as any);
+    const tool = extension.tools?.[0];
+    if (!tool) throw new Error("Expected automation tool");
     const controller = new AbortController();
-    await execute("call-1", { action: "create", ...input }, controller.signal);
+    await tool.execute(
+      { action: "create", ...input },
+      {} as never,
+      withAbortSignal(controller.signal, BACKGROUND_CONTEXT),
+    );
     expect(toolSignal).toBe(controller.signal);
   });
 

@@ -14,6 +14,7 @@ import type { Config } from "./config.ts";
 import { ConversationCoordinator } from "./conversation-coordinator.ts";
 import type { DmAuditConversationsPage, DmAuditMessagesPage, DmAuditQuery } from "./dm-audit.ts";
 import { checkBackendReadiness, workspaceCredentialOverlap } from "./doctor.ts";
+import { DurableAgentBackend } from "./durable-backend.ts";
 import {
   type OperatorEscalationInput,
   type OperatorEscalationReceipt,
@@ -30,7 +31,6 @@ import { LOCAL_OPERATOR_ID } from "./local-protocol.ts";
 import { type LogWriter, writeStructuredLog } from "./log.ts";
 import { type McpConfig, McpContextProvider } from "./mcp-context.ts";
 import { findPeople, type PersonMatch } from "./people-lookup.ts";
-import { PiBackend } from "./pi-backend.ts";
 import { ScheduleService } from "./schedules.ts";
 import { SlackAgent } from "./slack.ts";
 import {
@@ -61,6 +61,7 @@ interface HealthServer {
 
 interface RuntimeBackend extends CancellableAgentBackend {
   snapshot(): QueueSnapshot;
+  close?(): Promise<void>;
 }
 
 interface ApplicationDependencies {
@@ -69,7 +70,6 @@ interface ApplicationDependencies {
   piReady?: (workspace: string) => Promise<string>;
   githubReady?: () => Promise<string>;
   homeDirectory?: string;
-  agentDirectory?: string;
   environment?: NodeJS.ProcessEnv;
   notifier?: OperatorNotifier;
   createMcpProvider?: (config: McpConfig) => McpContextProvider;
@@ -77,7 +77,7 @@ interface ApplicationDependencies {
     config: Config,
     mcpProvider?: McpContextProvider,
     options?: { userDirectory?: SlackUserDirectory },
-  ) => RuntimeBackend;
+  ) => RuntimeBackend | Promise<RuntimeBackend>;
   createSlackAgent?: (options: {
     config: Config;
     agent: RuntimeBackend;
@@ -119,42 +119,41 @@ export interface RunningApplication {
   stop(onStage?: (stage: ShutdownStage) => void): Promise<void>;
 }
 
-function defaultBackend(
+async function defaultBackend(
   config: Config,
   mcpProvider?: McpContextProvider,
   options?: { userDirectory?: SlackUserDirectory },
-): RuntimeBackend {
-  return new QueuedAgentBackend(
-    new PiBackend(config.workspace, {
-      mode: config.agentMode,
-      instructions: config.instructions,
-      sessionDir: config.sessionDir,
-      maxActiveSessions: config.maxActiveSessions,
-      sessionIdleMs: config.sessionIdleMs,
-      commandMode: config.agentCommandMode,
-      brokeredToolsOptions: {
-        identityResolver: new GitSlackIdentityResolver(
-          options?.userDirectory ?? new SlackUserDirectory({ botToken: config.slackBotToken }),
-        ),
-        enableRepoFun: config.enableRepoFun,
-      },
-      schedulesEnabled: true,
-      escalationEnabled: Boolean(config.escalation?.toolEnabled),
-      mcpProvider:
-        mcpProvider ?? (config.mcp ? new McpContextProvider(config.mcp.config) : undefined),
-      automationKinds: [
-        ...(config.mcp?.config.servers.linear?.allowedTools.get_issue
-          ? ["linear-issue" as const]
-          : []),
-        ...(config.github ? ["github-pr" as const, "github-issue" as const] : []),
-      ],
-      github: config.github && {
-        reader: githubPrReader(githubCliClient(), config.github.repos),
-        repos: config.github.repos,
-      },
-    }),
-    config.queueLimits,
-  );
+): Promise<RuntimeBackend> {
+  const durable = await DurableAgentBackend.open(config.workspace, {
+    mode: config.agentMode,
+    instructions: config.instructions,
+    stateDir: config.durableStateDir,
+    modelSelection: config.modelSelection,
+    commandMode: config.agentCommandMode,
+    brokeredToolsOptions: {
+      identityResolver: new GitSlackIdentityResolver(
+        options?.userDirectory ?? new SlackUserDirectory({ botToken: config.slackBotToken }),
+      ),
+      enableRepoFun: config.enableRepoFun,
+    },
+    schedulesEnabled: true,
+    escalationEnabled: Boolean(config.escalation?.toolEnabled),
+    mcpProvider:
+      mcpProvider ?? (config.mcp ? new McpContextProvider(config.mcp.config) : undefined),
+    automationKinds: [
+      ...(config.mcp?.config.servers.linear?.allowedTools.get_issue
+        ? ["linear-issue" as const]
+        : []),
+      ...(config.github ? ["github-pr" as const, "github-issue" as const] : []),
+    ],
+    github: config.github && {
+      reader: githubPrReader(githubCliClient(), config.github.repos),
+      repos: config.github.repos,
+    },
+  });
+  const queued = new QueuedAgentBackend(durable, config.queueLimits) as RuntimeBackend;
+  queued.close = () => durable.close();
+  return queued;
 }
 
 function isInsideDirectory(filePath: string, directoryPath: string): boolean {
@@ -242,7 +241,6 @@ export async function startApplication(
   const overlap = await workspaceCredentialOverlap(
     config,
     dependencies.homeDirectory,
-    dependencies.agentDirectory,
     dependencies.environment,
   );
   if (overlap) {
@@ -262,6 +260,7 @@ export async function startApplication(
       pi: dependencies.piReady,
       github: dependencies.githubReady,
       mcpProvider,
+      environment: dependencies.environment,
     });
   } catch (error) {
     await mcpProvider?.close().catch(() => {});
@@ -280,7 +279,7 @@ export async function startApplication(
   const userDirectory = new SlackUserDirectory({
     loadUsers: dependencies.loadUsers ?? (() => loadSlackUsers(config.slackBotToken)),
   });
-  const backend = (dependencies.createBackend ?? defaultBackend)(config, mcpProvider, {
+  const backend = await (dependencies.createBackend ?? defaultBackend)(config, mcpProvider, {
     userDirectory,
   });
   const agent = new ConversationCoordinator(backend);
@@ -442,6 +441,16 @@ export async function startApplication(
     health.markBackendDisposed();
     onStage?.("backend");
     agent.dispose();
+    if (backend.close) {
+      try {
+        await backend.close();
+      } catch (error) {
+        if (cleanupError === undefined) {
+          cleanupError = error;
+          failedStage = "backend";
+        }
+      }
+    }
     if (mcpProvider) {
       try {
         await mcpProvider.close();

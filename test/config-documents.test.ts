@@ -214,9 +214,9 @@ describe("configuration documents", () => {
     });
     expect(agent.environment).toMatchObject({
       WORK_AGENT_BACKEND: "pi",
+      WORK_AGENT_PROVIDER: "${WORK_AGENT_PROVIDER:-anthropic}",
       WORK_AGENT_CWD: "/workspace",
-      PI_CODING_AGENT_DIR: "/config/pi-agent",
-      WORK_AGENT_SESSION_DIR: "/var/lib/work-agent/sessions",
+      WORK_AGENT_SESSION_DIR: "/var/lib/work-agent/durable",
       WORK_AGENT_INSTRUCTIONS: "${WORK_AGENT_INSTRUCTIONS:-}",
       WORK_AGENT_INSTRUCTIONS_FILE: "${WORK_AGENT_INSTRUCTIONS_FILE:-}",
       WORK_AGENT_MAX_ACTIVE_SESSIONS: "${WORK_AGENT_MAX_ACTIVE_SESSIONS:-}",
@@ -256,7 +256,7 @@ describe("configuration documents", () => {
     expect(config.instructions).toBeUndefined();
     expect(config.queueLimits.timeoutMs).toBe(300_000);
 
-    expect(agent.volumes).toHaveLength(3);
+    expect(agent.volumes).toHaveLength(2);
     expect(agent.volumes[1]).not.toHaveProperty("read_only");
   });
 
