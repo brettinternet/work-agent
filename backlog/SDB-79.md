@@ -1,11 +1,11 @@
 ---
 id: SDB-79
 title: Add Noon watchdog and Tell downtime alerting for the LaunchAgent
-status: todo
+status: in-progress
 priority: high
 labels: [ops, reliability]
 created: 2026-12-13T17:35:04Z
-updated: 2026-12-13T17:35:17Z
+updated: 2026-12-13T18:47:50Z
 ---
 
 work-agent already ships noon.yaml and a full-lifecycle macOS LaunchAgent (scripts/service.ts), but a wedged or stopped com.workagent.agent service fails silently until someone notices Slack is not answering.
