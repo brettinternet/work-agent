@@ -1,12 +1,12 @@
 ---
 id: SDB-85
 title: Add idle-gap local-time context headers and SVG-to-PNG chart visuals for Slack threads
-status: in-progress
+status: done
 priority: medium
 labels: [product, ux]
 blocked_by: [SDB-88]
 created: 2026-12-13T17:36:25Z
-updated: 2026-12-13T19:19:46Z
+updated: 2026-12-13T19:33:51Z
 ---
 
 Two lightweight UX improvements from ../agent translate cleanly to Slack work threads on pi-durable (SDB-88):
@@ -26,7 +26,11 @@ Affected files: src/context-time.ts, src/visuals.ts, src/durable-backend.ts, src
 
 ## Acceptance criteria
 
-- [ ] formatTimeHeader emits a compact local-time header on first turn, local date rollover, and idle gaps >= 15m, and returns null during active back-and-forth exchanges.
-- [ ] Visual renderer accepts only typed chart specs (bar, line, timeline, stats), escapes all text safely, enforces item/dimension limits, and produces valid PNG buffers via @resvg/resvg-js.
-- [ ] Uploaded Slack thread visuals respect conversation routing, turn budgets, and failure fallback without breaking text replies.
-- [ ] Unit tests for time headers and SVG/PNG rendering pass under task ci.
+- [x] formatTimeHeader emits a compact local-time header on first turn, local date rollover, and idle gaps >= 15m, and returns null during active back-and-forth exchanges.
+      Evidence: Implemented formatTimeHeader, lastUserTimestamp, and prependTimeHeader in src/context-time.ts and wired into DurableAgentBackend.run() via pi-durable ContextView; verified first turn, local date rollover (UTC + America/Denver), >= 15m idle gaps, and null on rapid exchanges in test/context-time.test.ts.
+- [x] Visual renderer accepts only typed chart specs (bar, line, timeline, stats), escapes all text safely, enforces item/dimension limits, and produces valid PNG buffers via @resvg/resvg-js.
+      Evidence: Implemented typed bar, line, timeline, and stats SVG-to-PNG renderer in src/visuals.ts using @resvg/resvg-js with XML/control-char escaping, strict item caps (14/32/16/8), bounded dimensions (900x1600 SVG, 1800px max PNG width), and rejection of raw SVG/untyped specs; verified in test/visuals.test.ts.
+- [x] Uploaded Slack thread visuals respect conversation routing, turn budgets, and failure fallback without breaking text replies.
+      Evidence: Wired slack_send_visual through DurableAgentBackend, buildSlackRequestContext (MAX_VISUALS_PER_REQUEST=3, locked active channel/thread routing), and uploadSlackVisual (files.uploadV2 with sanitized captions and non-throwing fallback receipt + operator_error log); verified routing, turn tool budget enforcement, and fallback text reply in test/visuals.test.ts.
+- [x] Unit tests for time headers and SVG/PNG rendering pass under task ci.
+      Evidence: task ci passed completely (betterleaks, biome, shellcheck, prettier, tsc --noEmit, config checks, and 511/511 unit and integration tests across 38 files including test/context-time.test.ts and test/visuals.test.ts).
