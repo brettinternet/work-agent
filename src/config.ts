@@ -3,6 +3,13 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { RollingBudget } from "./abuse-gate.ts";
 import type { QueueLimits, TurnBudget } from "./agent.ts";
+import {
+  type EscalationConfig,
+  TELL_LEVELS,
+  type TellLevel,
+  validateInboxTokenFile,
+  validateInboxUrl,
+} from "./escalation.ts";
 import { loadMcpConfig, type McpConfig } from "./mcp-context.ts";
 
 export type AgentMode = "read-only" | "read-write";
@@ -22,6 +29,7 @@ export interface Config {
   instructions?: string;
   mcp?: { path: string; config: McpConfig };
   github?: { repos: string[] };
+  escalation?: EscalationConfig;
   queueLimits: QueueLimits;
   /** Ordinary users get `standard`; operators and operator-authorized users get `elevated`. */
   turnBudgets: { standard: TurnBudget; elevated: TurnBudget };
@@ -114,6 +122,68 @@ function loadInstructions(environment: NodeJS.ProcessEnv): string | undefined {
   const instructions = readFileSync(file, "utf8").trim();
   if (!instructions) throw new Error(`WORK_AGENT_INSTRUCTIONS_FILE is empty: ${file}`);
   return instructions;
+}
+
+function loadEscalationConfig(
+  workspace: string,
+  environment: NodeJS.ProcessEnv,
+): EscalationConfig | undefined {
+  const tellEnabled = optionalBoolean(environment, "WORK_AGENT_TELL_ENABLED", false);
+  const tellExecutable = optional(environment, "WORK_AGENT_TELL_EXECUTABLE");
+  const rawTellLevel = optional(environment, "WORK_AGENT_TELL_DEFAULT_LEVEL");
+  const inboxUrl = optional(environment, "WORK_AGENT_INBOX_URL");
+  const inboxTokenFile = optional(environment, "WORK_AGENT_INBOX_TOKEN_FILE");
+  const rawToolEnabled = optional(environment, "WORK_AGENT_ESCALATION_TOOL_ENABLED");
+
+  if (tellExecutable && !isAbsolute(tellExecutable)) {
+    throw new Error("WORK_AGENT_TELL_EXECUTABLE must be an absolute path");
+  }
+  const tellDefaultLevel: TellLevel = (rawTellLevel ?? "normal") as TellLevel;
+  if (!TELL_LEVELS.includes(tellDefaultLevel)) {
+    throw new Error("WORK_AGENT_TELL_DEFAULT_LEVEL must be low, normal, high, or urgent");
+  }
+
+  if ((inboxUrl && !inboxTokenFile) || (!inboxUrl && inboxTokenFile)) {
+    throw new Error("WORK_AGENT_INBOX_URL and WORK_AGENT_INBOX_TOKEN_FILE must be set together");
+  }
+
+  const inbox =
+    inboxUrl && inboxTokenFile
+      ? {
+          ...validateInboxUrl(inboxUrl),
+          tokenFile: validateInboxTokenFile(workspace, inboxTokenFile),
+        }
+      : undefined;
+
+  const tell = tellEnabled
+    ? {
+        enabled: true,
+        ...(tellExecutable ? { executable: tellExecutable } : {}),
+        defaultLevel: tellDefaultLevel,
+      }
+    : undefined;
+
+  // Validate boolean format even when no transport is configured.
+  const toolEnabled = optionalBoolean(
+    environment,
+    "WORK_AGENT_ESCALATION_TOOL_ENABLED",
+    Boolean(tell || inbox),
+  );
+
+  if (!tell && !inbox) {
+    if (rawToolEnabled !== undefined && toolEnabled) {
+      throw new Error(
+        "WORK_AGENT_ESCALATION_TOOL_ENABLED requires WORK_AGENT_TELL_ENABLED or WORK_AGENT_INBOX_URL",
+      );
+    }
+    return undefined;
+  }
+
+  return {
+    ...(tell ? { tell } : {}),
+    ...(inbox ? { inbox } : {}),
+    toolEnabled,
+  };
 }
 
 export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config {
@@ -217,6 +287,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
   }
 
   const mcp = loadMcpConfig(workspace, optional(environment, "WORK_AGENT_MCP_CONFIG_FILE"));
+  const escalation = loadEscalationConfig(workspace, environment);
 
   const timeoutMs = positiveInteger(environment, "WORK_AGENT_TIMEOUT_MS", DEFAULTS.timeoutMs);
   const configuredMaxConcurrentConversations = positiveInteger(
@@ -238,6 +309,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     instructions: loadInstructions(environment),
     mcp,
     github,
+    escalation,
     queueLimits: {
       timeoutMs,
       queueWaitMs: positiveInteger(environment, "WORK_AGENT_QUEUE_WAIT_MS", DEFAULTS.queueWaitMs),

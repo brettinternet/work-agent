@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { AbuseGate } from "./abuse-gate.ts";
 import {
   type CancellableAgentBackend,
@@ -14,6 +14,11 @@ import type { Config } from "./config.ts";
 import { ConversationCoordinator } from "./conversation-coordinator.ts";
 import type { DmAuditConversationsPage, DmAuditMessagesPage, DmAuditQuery } from "./dm-audit.ts";
 import { checkBackendReadiness, workspaceCredentialOverlap } from "./doctor.ts";
+import {
+  type OperatorEscalationInput,
+  type OperatorEscalationReceipt,
+  OperatorNotifier,
+} from "./escalation.ts";
 import { GitSlackIdentityResolver } from "./git-slack-identities.ts";
 import { githubSources } from "./github-automation-source.ts";
 import { githubCliClient, githubJsonLookup } from "./github-client.ts";
@@ -66,6 +71,7 @@ interface ApplicationDependencies {
   homeDirectory?: string;
   agentDirectory?: string;
   environment?: NodeJS.ProcessEnv;
+  notifier?: OperatorNotifier;
   createMcpProvider?: (config: McpConfig) => McpContextProvider;
   createBackend?: (
     config: Config,
@@ -78,6 +84,12 @@ interface ApplicationDependencies {
     health: HealthState;
     schedules: ScheduleService;
     automations?: AutomationService;
+    escalateToOperator?: (
+      input: OperatorEscalationInput,
+      requesterId: string,
+      conversation: string,
+      signal?: AbortSignal,
+    ) => Promise<OperatorEscalationReceipt>;
     abuse: AbuseGate;
     userDirectory: SlackUserDirectory;
   }) => SlackLifecycle;
@@ -127,6 +139,7 @@ function defaultBackend(
         enableRepoFun: config.enableRepoFun,
       },
       schedulesEnabled: true,
+      escalationEnabled: Boolean(config.escalation?.toolEnabled),
       mcpProvider:
         mcpProvider ?? (config.mcp ? new McpContextProvider(config.mcp.config) : undefined),
       automationKinds: [
@@ -184,7 +197,38 @@ export async function startApplication(
   config: Config,
   dependencies: ApplicationDependencies = {},
 ): Promise<RunningApplication> {
-  const log = dependencies.log ?? writeStructuredLog;
+  const baseLog = dependencies.log ?? writeStructuredLog;
+  const notifier =
+    dependencies.notifier ??
+    (config.escalation
+      ? new OperatorNotifier(config.escalation, { project: basename(config.workspace) })
+      : undefined);
+  const log: LogWriter = notifier
+    ? (fields) => {
+        baseLog(fields);
+        if (fields.event === "operator_error") {
+          const detailParts = [
+            `Component: ${fields.component}`,
+            `Error type: ${fields.error_type}`,
+            ...(fields.error_code ? [`Error code: ${fields.error_code}`] : []),
+            ...(fields.request_id ? [`Request ID: ${fields.request_id}`] : []),
+          ];
+          void notifier
+            .notify({
+              category: "service_error",
+              kind: "alert",
+              urgency: "high",
+              title: `Work Agent error (${fields.component})`,
+              summary: fields.message,
+              details: detailParts.join("\n"),
+              ...(fields.request_id
+                ? { idempotencyKey: `service-error:${fields.component}:${fields.request_id}` }
+                : {}),
+            })
+            .catch(() => {});
+        }
+      }
+    : baseLog;
   log({
     event: "startup",
     component: "application",
@@ -264,23 +308,73 @@ export async function startApplication(
               ? githubSources(githubJsonLookup(githubCliClient()), config.github.repos)
               : {}),
           },
-          (recipientId, text, creatorId) => {
+          async (recipientId, text, creatorId) => {
             if (!config.allowedUserIds.has(creatorId))
               throw new Error("Automation creator is no longer allowed");
             if (!slack.sendDirectMessage) throw new Error("Direct messages are unavailable");
-            return slack.sendDirectMessage({ userId: recipientId, text }, creatorId);
+            const receipt = await slack.sendDirectMessage({ userId: recipientId, text }, creatorId);
+            if (notifier) {
+              void notifier
+                .notify({
+                  category: "automation",
+                  kind: "update",
+                  urgency: "normal",
+                  title: "Work Agent automation",
+                  summary: text,
+                  details: `Recipient: ${recipientId} (created by ${creatorId})`,
+                })
+                .catch(() => {});
+            }
+            return receipt;
           },
           Date.now,
           (creatorId) => config.allowedUserIds.has(creatorId),
           log,
         )
       : undefined;
+  const escalateToOperator =
+    notifier && (config.escalation?.toolEnabled ?? true)
+      ? async (
+          input: OperatorEscalationInput,
+          requesterId: string,
+          conversation: string,
+        ): Promise<OperatorEscalationReceipt> => {
+          const outcome = await notifier.notify({
+            category: "coworker_request",
+            kind: "question",
+            urgency: input.urgency ?? "normal",
+            title: `Work Agent escalation (${requesterId})`,
+            summary: input.summary,
+            details: [
+              `Requester: ${requesterId}`,
+              `Conversation: ${conversation}`,
+              ...(input.details ? ["", input.details] : []),
+            ].join("\n"),
+          });
+          if (outcome.rateLimited) {
+            return { notified: false, reason: "rate_limited" };
+          }
+          return outcome.delivered
+            ? { notified: true }
+            : { notified: false, reason: "unavailable" };
+        }
+      : undefined;
   slack = (
     dependencies.createSlackAgent ??
-    (({ config, agent, health, schedules, automations, abuse, userDirectory }) =>
+    (({
+      config,
+      agent,
+      health,
+      schedules,
+      automations,
+      escalateToOperator,
+      abuse,
+      userDirectory,
+    }) =>
       new SlackAgent({
         schedules,
         automations,
+        escalateToOperator,
         abuse,
         userDirectory,
         botToken: config.slackBotToken,
@@ -294,7 +388,7 @@ export async function startApplication(
         threadReplyStatePath: statePaths.threadReplyStatePath,
         catchUp: { statePath: statePaths.catchUpStatePath },
       }))
-  )({ config, agent, health, schedules, automations, abuse, userDirectory });
+  )({ config, agent, health, schedules, automations, escalateToOperator, abuse, userDirectory });
   const lookup = async (query: string): Promise<PersonMatch[]> =>
     findPeople(query, await userDirectory.listUsers(), config.workspace);
   const local = (dependencies.createLocalControl ?? ((options) => new LocalControlServer(options)))(
