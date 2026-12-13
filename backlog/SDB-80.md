@@ -1,11 +1,12 @@
 ---
 id: SDB-80
-title: Migrate flat-file runtime state to SQLite with exclusive process-ownership locking
+title: Migrate remaining flat-file runtime stores to app.sqlite
 status: todo
 priority: high
 labels: [storage, reliability]
+blocked_by: [SDB-88]
 created: 2026-12-13T17:36:25Z
-updated: 2026-12-13T17:36:25Z
+updated: 2026-12-13T18:41:15Z
 ---
 
 Runtime state is currently spread across multiple JSON flat files (conversations.json, schedules.json, automations.json, event-deduplicator, thread-replies, abuse-gate) managed by src/json-file.ts, and single-instance ownership relies on Unix socket/file checks that can race or leave stale state after SIGKILL.
