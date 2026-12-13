@@ -16,6 +16,8 @@ import {
   type ThreadHistoryOptions,
   type ThreadHistoryPage,
   type TurnBudget,
+  type VisualUpload,
+  type VisualUploadReceipt,
 } from "./agent.ts";
 import type { AutomationService } from "./automations.ts";
 import type { OperatorEscalationInput, OperatorEscalationReceipt } from "./escalation.ts";
@@ -196,6 +198,7 @@ export function perRequestLimit(max: number, message: string): () => void {
 
 const MAX_DIRECT_MESSAGES_PER_REQUEST = 5;
 const MAX_OPERATOR_ESCALATIONS_PER_REQUEST = 1;
+export const MAX_VISUALS_PER_REQUEST = 3;
 
 export interface SlackRequestContextDeps {
   operatorUserIds?: ReadonlySet<string>;
@@ -212,6 +215,13 @@ export interface SlackRequestContextDeps {
     requesterId?: string,
     signal?: AbortSignal,
   ) => Promise<DirectMessageReceipt>;
+  sendVisual?: (
+    channel: string,
+    threadTs: string | undefined,
+    visual: VisualUpload,
+    allowedUserMentions: ReadonlySet<string>,
+    signal?: AbortSignal,
+  ) => Promise<VisualUploadReceipt>;
   escalateToOperator?: (
     input: OperatorEscalationInput,
     requesterId: string,
@@ -223,7 +233,8 @@ export interface SlackRequestContextDeps {
 /** Requester-scoped tool actions for one agent request, each capped per request. */
 export function buildSlackRequestContext(
   deps: SlackRequestContextDeps,
-  message: Pick<InboundSlackMessage, "channel" | "threadTs" | "requesterId">,
+  message: Pick<InboundSlackMessage, "channel" | "threadTs" | "requesterId"> &
+    Partial<Pick<InboundSlackMessage, "prompt">>,
 ): AgentConversationContext {
   const { channel, threadTs, requesterId } = message;
   const { schedules, automations } = deps;
@@ -238,8 +249,17 @@ export function buildSlackRequestContext(
     MAX_OPERATOR_ESCALATIONS_PER_REQUEST,
     `At most ${MAX_OPERATOR_ESCALATIONS_PER_REQUEST} operator escalation can be sent per request`,
   );
+  const countVisual = perRequestLimit(
+    MAX_VISUALS_PER_REQUEST,
+    `At most ${MAX_VISUALS_PER_REQUEST} visuals can be sent per request`,
+  );
+  const allowedVisualMentions = new Set([
+    ...(message.prompt ? slackUserMentions(message.prompt) : []),
+    `<@${requesterId}>`,
+  ]);
   const conversation = threadTs ? `${channel}:${threadTs}` : `dm:${channel}`;
   const escalate = deps.escalateToOperator;
+  const sendVisual = deps.sendVisual;
   return {
     ...(threadTs
       ? {
@@ -296,6 +316,14 @@ export function buildSlackRequestContext(
       countDirectMessage();
       return deps.sendDirectMessage(directMessage, requesterId, signal);
     },
+    ...(sendVisual
+      ? {
+          sendVisual: async (visual: VisualUpload, signal?: AbortSignal) => {
+            countVisual();
+            return sendVisual(channel, threadTs, visual, allowedVisualMentions, signal);
+          },
+        }
+      : {}),
     ...(escalate
       ? {
           escalateToOperator: async (input: OperatorEscalationInput, signal?: AbortSignal) => {

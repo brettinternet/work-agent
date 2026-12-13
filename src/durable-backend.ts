@@ -36,6 +36,7 @@ import { prepareTextPrompt } from "./agent-prompt.ts";
 import { AUTOMATION_TOOL, type AutomationKind, slackAutomationTool } from "./automation-tool.ts";
 import { type BrokeredToolsOptions, brokeredTools } from "./brokered-commands.ts";
 import type { AgentCommandMode, AgentMode } from "./config.ts";
+import { formatTimeHeader, lastUserTimestamp, prependTimeHeader } from "./context-time.ts";
 import { DIRECT_MESSAGE_TOOL, slackDirectMessageTool } from "./direct-message-tool.ts";
 import { ESCALATE_TO_OPERATOR_TOOL, operatorEscalationTool } from "./escalation.ts";
 import { GITHUB_PR_TOOL, type GitHubPrReader, githubPrTool } from "./github-pr-tool.ts";
@@ -50,6 +51,7 @@ import {
   type ToolCatalog,
   toolGroupsExtension,
 } from "./tool-groups.ts";
+import { slackVisualTool, VISUAL_TOOL } from "./visuals.ts";
 import { workspacePolicy } from "./workspace-policy.ts";
 
 const READ_ONLY_TOOLS = ["read", "grep", "find", "ls"];
@@ -65,6 +67,7 @@ const LOCAL_TOOLS = new Set([
   REPO_FUN_TOOL,
   THREAD_HISTORY_TOOL,
   DIRECT_MESSAGE_TOOL,
+  VISUAL_TOOL,
   ESCALATE_TO_OPERATOR_TOOL,
   SCHEDULE_TOOL,
   AUTOMATION_TOOL,
@@ -102,6 +105,7 @@ export interface DurableBackendOptions {
   modelSelection?: ModelSelection;
   env?: Record<string, string | undefined>;
   now?: () => number;
+  timeZone?: string;
   commandMode?: AgentCommandMode;
   brokeredToolsOptions?: BrokeredToolsOptions;
   mcpProvider?: McpContextProvider;
@@ -204,6 +208,7 @@ export class DurableAgentBackend implements AgentBackend {
   private readonly activeTurns = new Map<ConversationId, ActiveTurnState>();
   private readonly activeKeys = new Set<string>();
   private readonly now: () => number;
+  private readonly timeZone?: string;
   private readonly model: ModelRef;
   private readonly thinkingLevel: ModelThinkingLevel;
   private readonly instructions?: string;
@@ -224,6 +229,7 @@ export class DurableAgentBackend implements AgentBackend {
     modelSelection: ModelSelection,
     instructions: string | undefined,
     now: () => number,
+    timeZone: string | undefined,
     threadHistoryExtension: Extension<ToolRegistration<any, any>>,
     catalog: ToolCatalog,
     coreTools: readonly ToolRegistration<any, any>[] | undefined,
@@ -233,6 +239,7 @@ export class DurableAgentBackend implements AgentBackend {
     this.thinkingLevel = modelSelection.thinkingLevel;
     this.instructions = instructions;
     this.now = now;
+    this.timeZone = timeZone;
     this.threadHistoryExtension = threadHistoryExtension;
     this.catalog = catalog;
     this.coreTools = coreTools;
@@ -328,6 +335,7 @@ export class DurableAgentBackend implements AgentBackend {
       ...(mcpCatalog?.map((tool) => tool.localName) ?? []),
       THREAD_HISTORY_TOOL,
       DIRECT_MESSAGE_TOOL,
+      VISUAL_TOOL,
       ...(schedulesEnabled ? [SCHEDULE_TOOL] : []),
       ...(escalationEnabled ? [ESCALATE_TO_OPERATOR_TOOL] : []),
       ...(options.automationKinds?.length ? [AUTOMATION_TOOL] : []),
@@ -370,6 +378,13 @@ export class DurableAgentBackend implements AgentBackend {
       return send(message, signal);
     });
 
+    const visualExtension = slackVisualTool((visual, signal, conversationId) => {
+      const turn = requireActiveTurn(conversationId);
+      const send = turn.context?.sendVisual;
+      if (!send) throw new Error("Slack visuals are unavailable for this request");
+      return send(visual, signal);
+    });
+
     const observerExtension = defineExtension({
       name: "slack-run-observer",
       hooks: [
@@ -408,6 +423,7 @@ export class DurableAgentBackend implements AgentBackend {
     }
     registry.install(threadHistoryExtension);
     registry.install(directMessageExtension);
+    registry.install(visualExtension);
     if (schedulesEnabled) {
       registry.install(
         slackScheduleTool((conversationId) => {
@@ -480,6 +496,7 @@ export class DurableAgentBackend implements AgentBackend {
       selection,
       options.instructions,
       now,
+      options.timeZone,
       threadHistoryExtension,
       toolCatalog,
       coreTools,
@@ -599,7 +616,14 @@ export class DurableAgentBackend implements AgentBackend {
         throw signal.reason;
       }
 
-      const input = prepareDurableInput(prompt, attachments);
+      const view = await conversation.context(backgroundContext);
+      const timeHeader = formatTimeHeader(
+        this.now(),
+        lastUserTimestamp(view),
+        this.timeZone ? { timeZone: this.timeZone } : undefined,
+      );
+      const preparedInput = prepareDurableInput(prompt, attachments);
+      const input = timeHeader ? prependTimeHeader(preparedInput, timeHeader) : preparedInput;
       const submission = await conversation.submit(
         {
           type: "input",

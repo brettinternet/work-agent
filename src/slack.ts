@@ -21,7 +21,11 @@ import {
 } from "./messages.ts";
 import type { ScheduleService } from "./schedules.ts";
 import { SlackCatchUp, type SlackCatchUpConfig } from "./slack-catch-up.ts";
-import { loadWorkspaceEmoji, publishSlackOperatorExchange } from "./slack-delivery.ts";
+import {
+  loadWorkspaceEmoji,
+  publishSlackOperatorExchange,
+  uploadSlackVisual,
+} from "./slack-delivery.ts";
 import {
   auditSlackDmMessages,
   listSlackDmAuditConversations,
@@ -142,6 +146,17 @@ export class SlackAgent {
         readSlackThreadHistoryPage(this.inspectionDeps(), channel, threadTs, opts, signal),
       sendDirectMessage: (directMessage, requesterId, signal) =>
         this.sendDirectMessage(directMessage, requesterId, signal),
+      sendVisual: (channel, threadTs, visual, allowedUserMentions, signal) =>
+        uploadSlackVisual(
+          this.app.client,
+          this.ops,
+          channel,
+          threadTs,
+          visual,
+          allowedUserMentions,
+          options.operatorLog,
+          signal,
+        ),
       escalateToOperator: options.escalateToOperator,
       abuse: options.abuse,
       schedules: options.schedules,

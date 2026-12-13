@@ -1,3 +1,4 @@
+import type { VisualUpload, VisualUploadReceipt } from "./agent.ts";
 import type { HealthState } from "./health.ts";
 import { type LogWriter, writeStructuredLog } from "./log.ts";
 import {
@@ -123,6 +124,63 @@ export async function publishChannelResult(
   return uploadError
     ? { outcome: "partial", publishedMessages: 1, errorType: uploadError, postedText: text }
     : { outcome: "success", publishedMessages: 1, postedText: text };
+}
+
+/**
+ * Uploads a rendered PNG visual directly to the active Slack channel/thread or DM.
+ * Uploads are not retried to avoid duplicate files, and failures return a fallback receipt
+ * so the agent can complete its text reply without crashing the turn.
+ */
+export async function uploadSlackVisual(
+  client: SlackClient,
+  ops: SlackOperationRunner,
+  channel: string,
+  threadTs: string | undefined,
+  visual: VisualUpload,
+  allowedUserMentions: ReadonlySet<string> = new Set(),
+  operatorLog?: LogWriter,
+  signal?: AbortSignal,
+): Promise<VisualUploadReceipt> {
+  if (signal?.aborted) throw signal.reason;
+  const filename = visual.filename.endsWith(".png") ? visual.filename : `${visual.filename}.png`;
+  const title = visual.title.trim() || "Visual";
+  const initialComment = visual.caption?.trim()
+    ? formatSlackText(visual.caption.trim(), allowedUserMentions)
+    : undefined;
+  try {
+    await ops.slackOperation(
+      client.files.uploadV2({
+        ...(threadTs ? { channel_id: channel, thread_ts: threadTs } : { channel_id: channel }),
+        file: Buffer.from(visual.png),
+        filename,
+        title,
+        alt_text: title,
+        ...(initialComment ? { initial_comment: initialComment } : {}),
+      }),
+    );
+    return {
+      uploaded: true,
+      channel,
+      ...(threadTs ? { threadTs } : {}),
+      bytes: visual.png.byteLength,
+    };
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason;
+    const type = errorType(error);
+    (operatorLog ?? writeStructuredLog)({
+      event: "operator_error",
+      component: "slack",
+      message: "Slack visual upload failed",
+      error_type: type,
+    });
+    return {
+      uploaded: false,
+      channel,
+      ...(threadTs ? { threadTs } : {}),
+      bytes: visual.png.byteLength,
+      error: type,
+    };
+  }
 }
 
 /**

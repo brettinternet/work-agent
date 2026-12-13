@@ -36,6 +36,21 @@ export interface DirectMessageReceipt {
   ts: string;
 }
 
+export interface VisualUpload {
+  png: Uint8Array;
+  filename: string;
+  title: string;
+  caption?: string;
+}
+
+export interface VisualUploadReceipt {
+  uploaded: boolean;
+  channel: string;
+  threadTs?: string;
+  bytes: number;
+  error?: string;
+}
+
 import type { AutomationActions } from "./automation-tool.ts";
 import type { OperatorEscalator } from "./escalation.ts";
 import { LOCAL_OPERATOR_ID } from "./local-protocol.ts";
@@ -49,6 +64,7 @@ export interface AgentConversationContext {
     signal?: AbortSignal,
   ): Promise<ThreadHistoryPage>;
   sendDirectMessage?(message: DirectMessage, signal?: AbortSignal): Promise<DirectMessageReceipt>;
+  sendVisual?(visual: VisualUpload, signal?: AbortSignal): Promise<VisualUploadReceipt>;
   escalateToOperator?: OperatorEscalator;
 }
 
