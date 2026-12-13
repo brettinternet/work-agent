@@ -23,6 +23,7 @@ import {
   MAX_LOCAL_RESPONSE_BYTES,
   parseLocalPayload,
 } from "./local-protocol.ts";
+import type { MemoryStore } from "./memory-store.ts";
 import type { PersonMatch } from "./people-lookup.ts";
 import type { ScheduleInput, ScheduleService } from "./schedules.ts";
 
@@ -44,6 +45,7 @@ interface LocalControlOptions {
   schedules?: ScheduleService;
   automations?: AutomationService;
   abuse?: AbuseGate;
+  memory?: MemoryStore;
   /**
    * Test seam for simulating a rejected peer. Neither Node nor Bun exposes
    * `SO_PEERCRED`/`getpeereid`, so the real boundary is the owner-only `0700`
@@ -365,6 +367,42 @@ export class LocalControlServer {
         return automations.resume(id, LOCAL_OPERATOR_ID, true);
       automations.cancel(id, LOCAL_OPERATOR_ID, true);
       return { cancelled: id };
+    }
+    if (request.type.startsWith("memory-")) {
+      const memory = this.options.memory;
+      if (!memory) throw new Error("Memory is unavailable");
+      if (request.type === "memory-list") {
+        const query = parseLocalPayload(
+          localPayloads.memoryList,
+          request,
+          "Invalid memory list query",
+        );
+        return memory.list(query);
+      }
+      if (request.type === "memory-search") {
+        const query = parseLocalPayload(localPayloads.memorySearch, request, "query is required");
+        return memory.search(query.query, {
+          kind: query.kind,
+          provenance: query.provenance,
+          scope: query.scope,
+          limit: query.limit,
+        });
+      }
+      if (request.type === "memory-add") {
+        const input = parseLocalPayload(localPayloads.memoryAdd, request, "Invalid memory input");
+        return memory.save({
+          id: input.id,
+          kind: input.kind,
+          provenance: input.provenance ?? "operator_stated",
+          title: input.title,
+          body: input.body,
+          tags: input.tags,
+          scope: input.scope,
+          createdBy: LOCAL_OPERATOR_ID,
+        });
+      }
+      const { id } = parseLocalPayload(localPayloads.nonEmptyId, request, "id is required");
+      return { id, deleted: memory.forget(id) };
     }
     if (!client.conversationId) throw new Error("Attach to a session first");
     if (request.type === "run") {

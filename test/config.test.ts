@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { type AgentBackend, QueuedAgentBackend } from "../src/agent.ts";
 import {
   type AgentMode,
+  defaultMemoryDir,
   defaultSocketPath,
   loadConfig,
   resolveDurableStateDir,
@@ -93,6 +94,7 @@ describe("loadConfig", () => {
       configuredMaxConcurrentConversations: 3,
       sessionDir: undefined,
       durableStateDir: resolveDurableStateDir(valid),
+      memoryDir: defaultMemoryDir(),
       maxActiveSessions: 32,
       sessionIdleMs: 3_600_000,
       healthHost: "127.0.0.1",
@@ -312,6 +314,12 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...valid, WORK_AGENT_SESSION_DIR: ".sessions" })).toThrow(
       "WORK_AGENT_SESSION_DIR",
     );
+    expect(() => loadConfig({ ...valid, WORK_AGENT_MEMORY_DIR: "memory" })).toThrow(
+      "WORK_AGENT_MEMORY_DIR must be an absolute path",
+    );
+    expect(() =>
+      loadConfig({ ...valid, WORK_AGENT_MEMORY_DIR: join(workspace, "memory") }),
+    ).toThrow("WORK_AGENT_MEMORY_DIR must be outside WORK_AGENT_CWD");
     expect(() => loadConfig({ ...valid, WORK_AGENT_SOCKET_PATH: "control.sock" })).toThrow(
       "WORK_AGENT_SOCKET_PATH",
     );

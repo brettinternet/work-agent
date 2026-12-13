@@ -461,6 +461,7 @@ describe("DurableAgentBackend lazy tool-group loading", () => {
         "schedules",
         "direct_message",
         "visuals",
+        "memory",
       ]);
       // Fail-closed: mixed valid + invalid call must not activate `schedules`.
       expect(toolNames(observedContexts[1]!)).not.toContain(SCHEDULE_TOOL);

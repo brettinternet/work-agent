@@ -31,6 +31,7 @@ import { LocalControlServer } from "./local-control.ts";
 import { LOCAL_OPERATOR_ID } from "./local-protocol.ts";
 import { type LogWriter, writeStructuredLog } from "./log.ts";
 import { type McpConfig, McpContextProvider } from "./mcp-context.ts";
+import type { MemoryStore } from "./memory-store.ts";
 import { findPeople, type PersonMatch } from "./people-lookup.ts";
 import { ScheduleService } from "./schedules.ts";
 import { SlackAgent } from "./slack.ts";
@@ -66,6 +67,7 @@ interface RuntimeBackend extends CancellableAgentBackend {
   snapshot(): QueueSnapshot;
   close?(): Promise<void>;
   readonly appDatabase?: Database;
+  memory?: MemoryStore;
 }
 
 interface ApplicationDependencies {
@@ -114,6 +116,7 @@ interface ApplicationDependencies {
     schedules: ScheduleService;
     automations?: AutomationService;
     abuse: AbuseGate;
+    memory?: MemoryStore;
   }) => LocalControlLifecycle;
 }
 
@@ -133,6 +136,8 @@ async function defaultBackend(
     mode: config.agentMode,
     instructions: config.instructions,
     stateDir: config.durableStateDir,
+    memoryDir: config.memoryDir,
+    operatorUserIds: config.operatorUserIds,
     modelSelection: config.modelSelection,
     commandMode: config.agentCommandMode,
     lazyTools: config.lazyTools,
@@ -162,6 +167,7 @@ async function defaultBackend(
   };
   queued.close = () => durable.close();
   queued.appDatabase = durable.appDatabase;
+  queued.memory = durable.memoryStore;
   return queued;
 }
 
@@ -432,6 +438,7 @@ export async function startApplication(
       schedules,
       ...(automations ? { automations } : {}),
       abuse,
+      ...(backend.memory ? { memory: backend.memory } : {}),
       findPeople: lookup,
       ...(slack.inspectConversation
         ? { inspector: { inspectConversation: slack.inspectConversation.bind(slack) } }

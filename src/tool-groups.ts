@@ -11,6 +11,7 @@ import { AUTOMATION_TOOL } from "./automation-tool.ts";
 import { DIRECT_MESSAGE_TOOL } from "./direct-message-tool.ts";
 import { ESCALATE_TO_OPERATOR_TOOL } from "./escalation.ts";
 import { GITHUB_PR_TOOL } from "./github-pr-tool.ts";
+import { MEMORY_TOOL_NAMES } from "./memory-tools.ts";
 import { SCHEDULE_TOOL } from "./schedule-tool.ts";
 import { THREAD_HISTORY_TOOL } from "./thread-history-tool.ts";
 import { VISUAL_TOOL } from "./visuals.ts";
@@ -84,6 +85,12 @@ const STATIC_GROUPS: ReadonlyArray<ToolGroupSpec> = [
     id: "escalation",
     summary: "Send a one-way urgent notification to the service operator outside Slack",
     tools: [ESCALATE_TO_OPERATOR_TOOL],
+  },
+  {
+    id: "memory",
+    summary:
+      "Search durable team memory (facts, conventions, projects, people) and manage operator-curated memory",
+    tools: [...MEMORY_TOOL_NAMES],
   },
 ];
 

@@ -150,6 +150,7 @@ export async function workspaceCredentialOverlap(
     ["WORK_AGENT_SESSION_DIR", config.durableStateDir],
     ["the local control socket directory", dirname(config.socketPath)],
     ["the service environment file", join(homeDirectory, ".config", "work-agent", "service.env")],
+    ["WORK_AGENT_MEMORY_DIR", config.memoryDir],
     ...(config.escalation?.inbox
       ? ([["WORK_AGENT_INBOX_TOKEN_FILE", config.escalation.inbox.tokenFile]] as Array<
           [string, string]

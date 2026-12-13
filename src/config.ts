@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { RollingBudget } from "./abuse-gate.ts";
 import type { QueueLimits, TurnBudget } from "./agent.ts";
 import {
@@ -41,6 +41,7 @@ export interface Config {
   configuredMaxConcurrentConversations: number;
   sessionDir?: string;
   durableStateDir: string;
+  memoryDir: string;
   maxActiveSessions: number;
   sessionIdleMs: number;
   healthHost: string;
@@ -133,6 +134,26 @@ export function resolveDurableStateDir(
       ? join(homedir(), ".local", "state", "work-agent")
       : resolve(socketPath, "..");
   return join(baseDir, "durable");
+}
+
+export function defaultMemoryDir(): string {
+  return join(homedir(), ".config", "work-agent", "memory");
+}
+
+function canonicalPotentialPathSync(path: string): string {
+  const absolute = resolve(path);
+  let candidate = absolute;
+  while (!statSync(candidate, { throwIfNoEntry: false })) {
+    const parent = dirname(candidate);
+    if (parent === candidate) return absolute;
+    candidate = parent;
+  }
+  return resolve(realpathSync(candidate), relative(candidate, absolute));
+}
+
+function isInsideOrEqualDir(candidate: string, directory: string): boolean {
+  const rel = relative(directory, candidate);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 function loadInstructions(environment: NodeJS.ProcessEnv): string | undefined {
@@ -240,6 +261,8 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
   const enableRepoFun = optionalBoolean(environment, "WORK_AGENT_ENABLE_REPO_FUN", false);
   const lazyTools = optionalBoolean(environment, "WORK_AGENT_LAZY_TOOLS", true);
   const configuredSessionDir = environment.WORK_AGENT_SESSION_DIR?.trim();
+  const configuredMemoryDir = optional(environment, "WORK_AGENT_MEMORY_DIR");
+  const memoryDir = configuredMemoryDir ? resolve(configuredMemoryDir) : defaultMemoryDir();
   const socketPath =
     optional(environment, "WORK_AGENT_SOCKET_PATH") ?? defaultSocketPath(environment);
 
@@ -285,6 +308,15 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
   }
   if (configuredSessionDir && !isAbsolute(configuredSessionDir)) {
     throw new Error("WORK_AGENT_SESSION_DIR must be an absolute path");
+  }
+  if (configuredMemoryDir && !isAbsolute(configuredMemoryDir)) {
+    throw new Error("WORK_AGENT_MEMORY_DIR must be an absolute path");
+  }
+  if (
+    configuredMemoryDir &&
+    isInsideOrEqualDir(canonicalPotentialPathSync(memoryDir), realpathSync(workspace))
+  ) {
+    throw new Error("WORK_AGENT_MEMORY_DIR must be outside WORK_AGENT_CWD");
   }
   if (!isAbsolute(socketPath)) {
     throw new Error("WORK_AGENT_SOCKET_PATH must be an absolute path");
@@ -408,6 +440,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     configuredMaxConcurrentConversations,
     sessionDir: configuredSessionDir ? resolve(configuredSessionDir) : undefined,
     durableStateDir: resolveDurableStateDir(environment),
+    memoryDir,
     maxActiveSessions: positiveInteger(
       environment,
       "WORK_AGENT_MAX_ACTIVE_SESSIONS",
