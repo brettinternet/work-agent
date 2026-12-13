@@ -8,6 +8,13 @@ import type { ConversationEvent } from "./conversation-coordinator.ts";
 import type { DmAuditConversationsPage, DmAuditMessage, DmAuditMessagesPage } from "./dm-audit.ts";
 import { IDENTITY_USAGE, runIdentityCommand } from "./identity-cli.ts";
 import { LocalClient } from "./local-client.ts";
+import {
+  MEMORY_KINDS,
+  MEMORY_PROVENANCES,
+  type MemoryItem,
+  type MemoryKind,
+  type MemoryProvenance,
+} from "./memory-store.ts";
 import type { Schedule, ScheduleInput } from "./schedules.ts";
 
 const USAGE = "Usage: work-agent --help";
@@ -61,6 +68,15 @@ Identities
   identities list                  List explicit identity mappings
   identities link <slack-user-id> <git-email> [--global]
                                     Save an identity mapping
+
+Memory
+  memory list [--kind <kind>] [--provenance <prov>] [--scope <scope>] [--limit <1-100>]
+                                    List durable team memories
+  memory search <query...> [--kind <kind>] [--provenance <prov>] [--scope <scope>] [--limit <1-30>]
+                                    Full-text search team memories
+  memory add --title <title> [--kind <kind>] [--provenance <prov>] [--tags <a,b>] [--scope <scope>] [--id <id>] <body...>
+                                    Save a team memory (default kind: note, provenance: operator_stated)
+  memory rm <id>                   Remove a team memory by ID
 
 Options
   --socket <path>                  Use a different local service socket
@@ -282,6 +298,20 @@ export type ParsedCliCommand =
       durationMs?: number;
       socketPath?: string;
     }
+  | {
+      command: "memory";
+      type: "memory-list" | "memory-search" | "memory-add" | "memory-rm";
+      id?: string;
+      query?: string;
+      kind?: MemoryKind;
+      provenance?: MemoryProvenance;
+      title?: string;
+      body?: string;
+      tags?: string[];
+      scope?: string;
+      limit?: number;
+      socketPath?: string;
+    }
   | { command: "identities"; args: string[]; socketPath?: string };
 
 function extractLeadingSocket(args: readonly string[]): {
@@ -460,6 +490,125 @@ function parseDmAuditSubcommand(
   };
 }
 
+function parseMemoryLimit(raw: string | undefined, max: number): number {
+  if (!raw || !/^\d+$/.test(raw)) throw new Error(`--limit requires 1-${max}`);
+  const limit = Number(raw);
+  if (limit < 1 || limit > max) throw new Error(`--limit requires 1-${max}`);
+  return limit;
+}
+
+function parseMemoryKind(raw: string | undefined): MemoryKind {
+  if (!raw || !MEMORY_KINDS.includes(raw as MemoryKind)) {
+    throw new Error(`--kind must be one of: ${MEMORY_KINDS.join(", ")}`);
+  }
+  return raw as MemoryKind;
+}
+
+function parseMemoryProvenance(raw: string | undefined): MemoryProvenance {
+  if (!raw || !MEMORY_PROVENANCES.includes(raw as MemoryProvenance)) {
+    throw new Error(`--provenance must be one of: ${MEMORY_PROVENANCES.join(", ")}`);
+  }
+  return raw as MemoryProvenance;
+}
+
+function parseMemorySubcommand(
+  tokens: string[],
+  socketPath?: string,
+): Extract<ParsedCliCommand, { command: "memory" }> {
+  const verb = tokens.shift();
+  if (verb === "rm") {
+    const id = tokens.shift();
+    if (!id || id.startsWith("--") || tokens.length > 0) throw new Error(USAGE);
+    return { command: "memory", socketPath, type: "memory-rm", id };
+  }
+  if (verb === "list") {
+    let kind: MemoryKind | undefined;
+    let provenance: MemoryProvenance | undefined;
+    let scope: string | undefined;
+    let limit: number | undefined;
+    while (tokens.length > 0) {
+      const flag = tokens.shift();
+      const value = tokens.shift();
+      if (flag === "--kind") kind = parseMemoryKind(value);
+      else if (flag === "--provenance") provenance = parseMemoryProvenance(value);
+      else if (flag === "--scope" && value) scope = value;
+      else if (flag === "--limit") limit = parseMemoryLimit(value, 100);
+      else throw new Error(USAGE);
+    }
+    return { command: "memory", socketPath, type: "memory-list", kind, provenance, scope, limit };
+  }
+  if (verb === "search") {
+    let kind: MemoryKind | undefined;
+    let provenance: MemoryProvenance | undefined;
+    let scope: string | undefined;
+    let limit: number | undefined;
+    const queryParts: string[] = [];
+    while (tokens.length > 0) {
+      const token = tokens.shift()!;
+      if (token === "--kind") kind = parseMemoryKind(tokens.shift());
+      else if (token === "--provenance") provenance = parseMemoryProvenance(tokens.shift());
+      else if (token === "--scope") {
+        const value = tokens.shift();
+        if (!value) throw new Error("--scope requires a value");
+        scope = value;
+      } else if (token === "--limit") limit = parseMemoryLimit(tokens.shift(), 30);
+      else if (token.startsWith("--")) throw new Error(USAGE);
+      else queryParts.push(token);
+    }
+    const query = queryParts.join(" ").trim();
+    if (!query) throw new Error(USAGE);
+    return {
+      command: "memory",
+      socketPath,
+      type: "memory-search",
+      query,
+      kind,
+      provenance,
+      scope,
+      limit,
+    };
+  }
+  if (verb === "add") {
+    let id: string | undefined;
+    let kind: MemoryKind = "note";
+    let provenance: MemoryProvenance = "operator_stated";
+    let title: string | undefined;
+    let tags: string[] | undefined;
+    let scope: string | undefined;
+    while (tokens[0]?.startsWith("--")) {
+      const flag = tokens.shift();
+      const value = tokens.shift();
+      if (!value) throw new Error(`${flag} requires a value`);
+      if (flag === "--id") id = value;
+      else if (flag === "--kind") kind = parseMemoryKind(value);
+      else if (flag === "--provenance") provenance = parseMemoryProvenance(value);
+      else if (flag === "--title") title = value;
+      else if (flag === "--tags") {
+        tags = value
+          .split(",")
+          .map((tag) => tag.trim())
+          .filter(Boolean);
+      } else if (flag === "--scope") scope = value;
+      else throw new Error(USAGE);
+    }
+    const body = tokens.join(" ").trim();
+    if (!title?.trim() || !body) throw new Error(USAGE);
+    return {
+      command: "memory",
+      socketPath,
+      type: "memory-add",
+      ...(id ? { id } : {}),
+      kind,
+      provenance,
+      title: title.trim(),
+      body,
+      ...(tags?.length ? { tags } : {}),
+      ...(scope ? { scope } : {}),
+    };
+  }
+  throw new Error(USAGE);
+}
+
 export function parseArguments(args: readonly string[]): ParsedCliCommand {
   const { socketPath, tokens } = extractLeadingSocket(args);
   if (isHelpTokens(args, tokens)) return { command: "help", socketPath };
@@ -470,6 +619,7 @@ export function parseArguments(args: readonly string[]): ParsedCliCommand {
   if (command === "schedule") return parseScheduleSubcommand(rest, socketPath);
   if (command === "automation") return parseAutomationSubcommand(rest, socketPath);
   if (command === "abuse") return parseAbuseSubcommand(rest, socketPath);
+  if (command === "memory") return parseMemorySubcommand(rest, socketPath);
   if (command === "sessions") {
     if (rest.length > 0) throw new Error(USAGE);
     return { command: "sessions", socketPath };
@@ -532,6 +682,23 @@ function printAutomations(automations: Automation[]): void {
     console.log(
       `${item.id} ${item.status} ${item.source.kind}:${terminalLine(item.source.id)} ${terminalLine(item.condition.field)}=${terminalLine(item.condition.equals)} ${item.recipientId} next=${item.nextAt} expires=${item.expiresAt}${item.failures > 0 ? ` failures=${item.failures}` : ""}`,
     );
+  }
+}
+
+function printMemories(items: MemoryItem[]): void {
+  if (items.length === 0) {
+    console.log("No memories.");
+    return;
+  }
+  for (const item of items) {
+    const meta = [
+      item.kind,
+      item.provenance,
+      ...(item.scope ? [`scope=${terminalLine(item.scope)}`] : []),
+      ...(item.tags.length > 0 ? [`tags=${item.tags.map(terminalLine).join(",")}`] : []),
+    ].join(" ");
+    console.log(`${item.id} [${meta}] ${terminalLine(item.title)}`);
+    console.log(`  ${terminalLine(item.body)}`);
   }
 }
 
@@ -711,6 +878,29 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
         console.log(
           `${parsed.type === "abuse-block" ? "Blocked" : "Elevated"} ${parsed.userId} until ${until === undefined ? "removed" : new Date(until).toISOString()}`,
         );
+      }
+    } else if (parsed.command === "memory") {
+      const result = await client.request(parsed.type, {
+        ...(parsed.id ? { id: parsed.id } : {}),
+        ...(parsed.query ? { query: parsed.query } : {}),
+        ...(parsed.kind ? { kind: parsed.kind } : {}),
+        ...(parsed.provenance ? { provenance: parsed.provenance } : {}),
+        ...(parsed.title ? { title: parsed.title } : {}),
+        ...(parsed.body ? { body: parsed.body } : {}),
+        ...(parsed.tags ? { tags: parsed.tags } : {}),
+        ...(parsed.scope ? { scope: parsed.scope } : {}),
+        ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
+      });
+      if (parsed.type === "memory-list" || parsed.type === "memory-search") {
+        printMemories(result as MemoryItem[]);
+      } else if (parsed.type === "memory-add") {
+        const item = result as MemoryItem;
+        console.log(
+          `Saved ${item.id} [${item.kind} ${item.provenance}] ${terminalLine(item.title)}`,
+        );
+      } else {
+        const { id, deleted } = result as { id: string; deleted: boolean };
+        console.log(deleted ? `Removed ${id}` : `Memory not found: ${id}`);
       }
     } else if (parsed.command === "sessions") {
       printSessions((await client.request("list")) as ConversationSummary[]);

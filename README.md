@@ -168,6 +168,10 @@ work-agent abuse block U0123 --for 1d     # permanent without --for
 work-agent abuse unblock U0123            # also clears a cooldown
 work-agent abuse grant U0123 --for 2h     # elevated budgets; default 1h, max 24h
 work-agent abuse revoke U0123
+work-agent memory list                    # --kind, --provenance, --scope, --limit
+work-agent memory search deploy freeze    # full-text search with optional filters
+work-agent memory add --kind convention --title "Deploy freeze" No Friday deploys
+work-agent memory rm <id>
 ```
 
 Inside `attach`, type prompts or `/status`, `/cancel`, `/quit`. Slack and terminal prompts share one queue, and terminal turns post back to the Slack thread with attribution. Detaching leaves the session running.
@@ -292,6 +296,15 @@ Every admitted turn has a budget for tool calls, research calls (web, MCP, and G
 Standard budgets fit normal engineering questions, and elevated ones are bounded too; wall time never exceeds `WORK_AGENT_TIMEOUT_MS`. High-budget means explicitly asking for open-ended or exhaustive research, or large source, search, or tool-call counts. Detailed or in-depth engineering questions aren't high-budget. Whether work is worth a larger budget is decided by operator authorization, not by a model judging how serious the request seems. The exact thresholds and matching rules are deliberately left out of this document.
 
 Operators are exempt from content rules and can't be blocked. Blocks and grants are stored in `app.sqlite` inside the durable state directory, and an unreadable database stops startup rather than silently unblocking anyone. Abuse events are reason-coded (`duplicate`, `spam`, `high_budget`, `cooldown`, `blocked`, `tool_budget`, `research_budget`, `output_budget`) with user and conversation IDs only. They're logged once per dedupe window and kept in memory for `work-agent abuse list`. Prompts and file contents are never recorded.
+
+## Team memory
+
+Work Agent retains cross-thread team knowledge through two layers with strict multi-user isolation:
+
+- **Curated Markdown files** (`WORK_AGENT_MEMORY_DIR`, default `~/.config/work-agent/memory/`, must be outside `WORK_AGENT_CWD`): operator-owned `*.md` files (up to 32 KiB each, opened with `O_NOFOLLOW` and canonical path verification) are injected into the prompt wrapped in `<curated_memory_data>` demarcation tags.
+- **SQLite FTS5 index** (`memory_items` and `memory_fts` in `app.sqlite`): structured memories by kind (`fact`, `convention`, `project`, `person`, `note`), provenance (`operator_stated`, `slack_observed`, `inferred`), tags, and optional channel/repo scope.
+
+All allowed Slack users can query `memory_search` and `memory_read_curated` (results carry explicit provenance and trust labels). Only operator-authenticated requests (`SLACK_OPERATOR_USER_IDS` or the local CLI) can call `memory_save`, `memory_forget`, or `memory_update_curated`, preventing cross-thread prompt-injection poisoning from non-operator coworkers.
 
 ## Operator escalation
 

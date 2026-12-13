@@ -78,6 +78,7 @@ function config(): Config {
     configuredMaxConcurrentConversations: 3,
     sessionDir: undefined,
     durableStateDir: join(tmpdir(), `work-agent-application-${process.pid}`, "durable"),
+    memoryDir: join(tmpdir(), `work-agent-application-${process.pid}`, "memory"),
     maxActiveSessions: 32,
     sessionIdleMs: 3_600_000,
     healthHost: "127.0.0.1",

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ConversationEvent } from "./conversation-coordinator.ts";
+import { MEMORY_KINDS, MEMORY_PROVENANCES } from "./memory-store.ts";
 
 export const LOCAL_PROTOCOL_VERSION = 1;
 export const MAX_LOCAL_FRAME_BYTES = 64 * 1024;
@@ -35,6 +36,10 @@ const REQUEST_TYPES = [
   "abuse-unblock",
   "abuse-grant",
   "abuse-revoke",
+  "memory-list",
+  "memory-search",
+  "memory-add",
+  "memory-rm",
 ] as const;
 
 export type LocalRequestType = (typeof REQUEST_TYPES)[number];
@@ -58,6 +63,13 @@ export interface LocalRequest {
   at?: string;
   durationMs?: number;
   recurrence?: { time: string; timezone: string; weekdays?: number[] };
+  kind?: string;
+  provenance?: string;
+  title?: string;
+  body?: string;
+  tags?: string[];
+  scope?: string;
+  limit?: number;
 }
 
 export interface LocalResponse {
@@ -126,6 +138,28 @@ export const localPayloads = {
   }),
   nonEmptyId: z.object({ id: z.string().min(1) }),
   runPrompt: z.object({ prompt: z.string().refine((value) => value.trim().length > 0) }),
+  memoryList: z.object({
+    kind: z.enum(MEMORY_KINDS).optional(),
+    provenance: z.enum(MEMORY_PROVENANCES).optional(),
+    scope: z.string().min(1).max(120).optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+  }),
+  memorySearch: z.object({
+    query: z.string().min(1).max(200),
+    kind: z.enum(MEMORY_KINDS).optional(),
+    provenance: z.enum(MEMORY_PROVENANCES).optional(),
+    scope: z.string().min(1).max(120).optional(),
+    limit: z.number().int().min(1).max(30).optional(),
+  }),
+  memoryAdd: z.object({
+    id: z.string().min(3).max(64).optional(),
+    kind: z.enum(MEMORY_KINDS),
+    provenance: z.enum(MEMORY_PROVENANCES).optional(),
+    title: z.string().min(1).max(200),
+    body: z.string().min(1).max(8_000),
+    tags: z.array(z.string().min(1).max(40)).max(16).optional(),
+    scope: z.string().min(1).max(120).optional(),
+  }),
 };
 
 export function parseLocalPayload<T>(

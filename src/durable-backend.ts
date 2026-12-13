@@ -40,7 +40,10 @@ import { formatTimeHeader, lastUserTimestamp, prependTimeHeader } from "./contex
 import { DIRECT_MESSAGE_TOOL, slackDirectMessageTool } from "./direct-message-tool.ts";
 import { ESCALATE_TO_OPERATOR_TOOL, operatorEscalationTool } from "./escalation.ts";
 import { GITHUB_PR_TOOL, type GitHubPrReader, githubPrTool } from "./github-pr-tool.ts";
+import { LOCAL_OPERATOR_ID } from "./local-protocol.ts";
 import { type McpContextProvider, mcpContextTools } from "./mcp-context.ts";
+import { MemoryStore } from "./memory-store.ts";
+import { createMemoryExtension, MEMORY_TOOL_NAMES } from "./memory-tools.ts";
 import { buildAgentModels, type ModelSelection, resolveModelSelection } from "./models.ts";
 import { SCHEDULE_TOOL, slackScheduleTool } from "./schedule-tool.ts";
 import { migrateAppDatabase } from "./storage/app-db.ts";
@@ -73,6 +76,7 @@ const LOCAL_TOOLS = new Set([
   SCHEDULE_TOOL,
   AUTOMATION_TOOL,
   ENABLE_TOOLS_TOOL,
+  ...MEMORY_TOOL_NAMES,
 ]);
 
 export const PI_RESOURCE_POLICY_DESCRIPTION =
@@ -115,6 +119,8 @@ export interface DurableBackendOptions {
   automationKinds?: readonly AutomationKind[];
   github?: GitHubPrAccess;
   lazyTools?: boolean;
+  memoryDir?: string;
+  operatorUserIds?: ReadonlySet<string>;
 }
 
 export class AgentResponseError extends Error {
@@ -224,6 +230,7 @@ export class DurableAgentBackend implements AgentBackend {
     threadHistoryExtension: Extension<ToolRegistration<any, any>>,
     catalog: ToolCatalog,
     coreTools: readonly ToolRegistration<any, any>[] | undefined,
+    private readonly memory: MemoryStore,
   ) {
     this.ownedAppDb = ownedAppDb;
     this.model = modelSelection.model;
@@ -332,6 +339,7 @@ export class DurableAgentBackend implements AgentBackend {
       ...(options.automationKinds?.length ? [AUTOMATION_TOOL] : []),
       ...(options.github ? [GITHUB_PR_TOOL] : []),
       ...(lazyTools ? [ENABLE_TOOLS_TOOL] : []),
+      ...MEMORY_TOOL_NAMES,
     ];
     const allowedTools = toolsForMode(mode, commandMode, contextToolNames, {
       enableRepoFun: options.brokeredToolsOptions?.enableRepoFun,
@@ -448,6 +456,21 @@ export class DurableAgentBackend implements AgentBackend {
     if (options.github) {
       registry.install(githubPrTool(options.github.reader, options.github.repos));
     }
+
+    const memory = new MemoryStore(appDb, options.memoryDir, { workspace });
+    const operatorUserIds = options.operatorUserIds ?? new Set<string>();
+    registry.install(
+      createMemoryExtension(memory, (conversationId) => {
+        const turn = requireActiveTurn(conversationId);
+        return {
+          requesterId: turn.requesterId,
+          conversationKey: turn.conversationKey,
+          isOperator:
+            turn.requesterId === LOCAL_OPERATOR_ID || operatorUserIds.has(turn.requesterId),
+        };
+      }),
+    );
+
     if (lazyTools) {
       registry.install(toolGroupsExtension(toolCatalog));
     }
@@ -491,6 +514,7 @@ export class DurableAgentBackend implements AgentBackend {
       threadHistoryExtension,
       toolCatalog,
       coreTools,
+      memory,
     );
     activeTurnsRef = backend.activeTurns;
     return backend;
@@ -514,6 +538,11 @@ export class DurableAgentBackend implements AgentBackend {
   /** Exposed so the application runtime shares the same `app.sqlite` handle for operational stores. */
   get appDatabase(): Database {
     return this.appDb;
+  }
+
+  /** Exposed for local CLI/control management and tests. */
+  get memoryStore(): MemoryStore {
+    return this.memory;
   }
 
   async hasConversation(conversationKey: string): Promise<boolean> {
