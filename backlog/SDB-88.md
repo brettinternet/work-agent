@@ -1,12 +1,12 @@
 ---
 id: SDB-88
 title: Migrate runtime from pi-coding-agent to pi-durable with SQLite durability
-status: todo
+status: in-progress
 priority: high
 labels: [architecture, storage]
 blocked_by: [SDB-87]
 created: 2026-12-13T18:41:15Z
-updated: 2026-12-13T18:55:13Z
+updated: 2026-12-13T18:55:32Z
 ---
 
 Today work-agent embeds @earendil-works/pi-coding-agent (src/pi-backend.ts, 752 lines), which requires defensive resource-loader overrides to block ambient user extensions/skills and .pi/ workspace files, stores conversation IDs in a flat conversations.json, and lacks transactional crash recovery or native hooks.
