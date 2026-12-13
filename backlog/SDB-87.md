@@ -1,11 +1,11 @@
 ---
 id: SDB-87
 title: Retire Claude Code and Codex CLI backends and internal MCP capability bridge
-status: in-progress
+status: done
 priority: high
 labels: [architecture, cleanup]
 created: 2026-12-13T18:40:28Z
-updated: 2026-12-13T18:47:49Z
+updated: 2026-12-13T18:54:59Z
 ---
 
 Supporting Claude Code CLI and Codex CLI alongside Pi requires ~2,000+ lines of process supervision, JSONL streaming, CLI Seatbelt profiles, and an ephemeral per-turn internal MCP capability bridge (src/capability-bridge.ts) just to tunnel requester-scoped tools into external CLI processes.
@@ -24,7 +24,11 @@ Affected files: src/claude-backend.ts, src/codex-backend.ts, src/cli-backend.ts,
 
 ## Acceptance criteria
 
-- [ ] Claude Code and Codex CLI backends, src/cli-backend.ts, src/capability-bridge.ts, src/backend-table.ts, and CLI Seatbelt profiles are removed while gitSeatbeltProfile for brokered Git commands remains intact and tested.
-- [ ] Config loading and doctor checks reject legacy WORK_AGENT_BACKEND=claude|codex with a clear migration error and remove WORK_AGENT_CLAUDE_* and WORK_AGENT_CODEX_* from config and .env.example.
-- [ ] Pi backend retains full Slack, GitHub, MCP context, schedule, automation, DM, and brokered command functionality behind AgentBackend/QueuedAgentBackend.
-- [ ] README.md and configuration documents are updated and task ci passes cleanly.
+- [x] Claude Code and Codex CLI backends, src/cli-backend.ts, src/capability-bridge.ts, src/backend-table.ts, and CLI Seatbelt profiles are removed while gitSeatbeltProfile for brokered Git commands remains intact and tested.
+      Evidence: Removed src/claude-backend.ts, src/codex-backend.ts, src/cli-backend.ts, src/capability-bridge.ts, src/backend-table.ts, src/cli-process.ts, obsolete CLI tests, and CLI Seatbelt profiles; retained gitSeatbeltProfile in src/seatbelt.ts and verified with test/seatbelt.test.ts and test/brokered-commands.test.ts (commit 2a92375).
+- [x] Config loading and doctor checks reject legacy WORK_AGENT_BACKEND=claude|codex with a clear migration error and remove WORK_AGENT_CLAUDE_* and WORK_AGENT_CODEX_* from config and .env.example.
+      Evidence: Updated src/config.ts, src/doctor.ts, and .env.example to remove WORK_AGENT_CLAUDE_* and WORK_AGENT_CODEX_* and reject legacy WORK_AGENT_BACKEND=claude|codex with a clear Pi migration error; verified in test/config.test.ts, test/doctor.test.ts, and test/config-documents.test.ts (commit 2a92375).
+- [x] Pi backend retains full Slack, GitHub, MCP context, schedule, automation, DM, and brokered command functionality behind AgentBackend/QueuedAgentBackend.
+      Evidence: PiBackend stays wired directly behind AgentBackend/QueuedAgentBackend in src/application.ts with full Slack, GitHub, MCP context, schedule, automation, DM, and brokered command tools; verified by task test (473/473 passing) (commit 2a92375).
+- [x] README.md and configuration documents are updated and task ci passes cleanly.
+      Evidence: Updated README.md, .env.example, and .github/workflows/ci.yaml; task ci passed cleanly (security, biome, shellcheck, prettier, typecheck, config-documents, and 473 tests across 32 files) plus macOS Seatbelt suite (135/135 passing) (commit 2a92375).
