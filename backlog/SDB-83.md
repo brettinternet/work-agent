@@ -1,12 +1,12 @@
 ---
 id: SDB-83
 title: Add provenance-tagged team memory and SQLite FTS5 recall with multi-user isolation
-status: todo
+status: in-progress
 priority: medium
 labels: [architecture, memory, security]
 blocked_by: [SDB-88]
 created: 2026-12-13T17:36:25Z
-updated: 2026-12-13T18:41:17Z
+updated: 2026-12-13T19:19:40Z
 ---
 
 work-agent answers recurring team questions about architecture, ownership, conventions, and repo quirks across separate Slack threads, but currently retains context only per conversation thread.
