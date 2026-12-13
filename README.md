@@ -48,7 +48,7 @@ Select the provider, model, and thinking level with `WORK_AGENT_PROVIDER` (`anth
 | read-only  | `read`, `grep`, `find`, `ls`                             |
 | read-write | adds `edit`, `write` (one active conversation at a time) |
 
-Pi supports text and image attachments, runs on macOS and Linux containers, and exposes request-scoped bot tools (thread history, DMs, schedules, watches, GitHub PRs, brokered commands, and MCP context) directly in-process. By default (`WORK_AGENT_LAZY_TOOLS=true`), conversations start with only the core workspace/Git/thread-history toolset plus `enable_tools`, lazy-loading optional domain groups (`git_insights`, `system`, `github`, `schedules`, `automations`, `direct_message`, `escalation`) and per-server MCP groups (`mcp_<server>`) on demand. Set `WORK_AGENT_LAZY_TOOLS=false` to expose all configured tools upfront.
+Pi supports text and image attachments, runs on macOS and Linux containers, and exposes request-scoped bot tools (thread history, DMs, chart visuals, schedules, watches, GitHub PRs, brokered commands, and MCP context) directly in-process. By default (`WORK_AGENT_LAZY_TOOLS=true`), conversations start with only the core workspace/Git/thread-history toolset plus `enable_tools`, lazy-loading optional domain groups (`git_insights`, `system`, `github`, `schedules`, `automations`, `direct_message`, `visuals`, `escalation`) and per-server MCP groups (`mcp_<server>`) on demand. Set `WORK_AGENT_LAZY_TOOLS=false` to expose all configured tools upfront.
 
 ## Using it in Slack
 
@@ -79,7 +79,7 @@ Acknowledgements, side chatter, and messages addressed to others are ignored.
 
 **Abuse protection.** Before any file download, queue slot, or session is used, the bot rejects repeated near-identical requests, obvious spam (noise, link or mention floods, repeated text, mass messaging), and unauthorized high-budget work. A rejection is explained once per conversation for ten minutes, then gets an `:x:` reaction. Repeated rejections start a temporary cooldown; cooled-down and blocked users get one notice, then silence. `!cancel` always works. See [Abuse controls and budgets](#abuse-controls-and-budgets).
 
-**Replies.** Admitted requests get a temporary `:eyes:` reaction while in progress, removed when the turn finishes. In channels, one message of up to 1,000 characters, aiming for 50–100 words. Longer answers become a summary plus `full-response.md` attached (needs `files:write`; `task doctor` warns if it is missing). Long local operator replies posted to a channel are attached the same way. DMs split into up to three messages.
+**Replies.** Admitted requests get a temporary `:eyes:` reaction while in progress, removed when the turn finishes. In channels, one message of up to 1,000 characters, aiming for 50–100 words. Longer answers become a summary plus `full-response.md` attached (needs `files:write`; `task doctor` warns if it is missing). Long local operator replies posted to a channel are attached the same way. DMs split into up to three messages. Turns automatically receive a compact local-time header on the first message, local date rollover, or idle gaps of 15 minutes or more, and the agent can upload structured PNG charts (`bar`, `line`, `timeline`, `stats`) directly to the active thread when `files:write` is granted.
 
 **Catch-up.** After downtime the bot answers missed DMs, mentions, and thread requests from the last 24 hours (up to 10 messages from 25 conversations), skipping anything already answered. The first launch answers nothing old.
 

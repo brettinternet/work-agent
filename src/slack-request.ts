@@ -11,6 +11,8 @@ import {
   type DirectMessageReceipt,
   type ThreadHistoryOptions,
   type ThreadHistoryPage,
+  type VisualUpload,
+  type VisualUploadReceipt,
 } from "./agent.ts";
 import type { AutomationService } from "./automations.ts";
 import type { OperatorEscalationInput, OperatorEscalationReceipt } from "./escalation.ts";
@@ -70,6 +72,13 @@ export interface SlackRequestPipelineDeps {
     requesterId?: string,
     signal?: AbortSignal,
   ) => Promise<DirectMessageReceipt>;
+  sendVisual?: (
+    channel: string,
+    threadTs: string | undefined,
+    visual: VisualUpload,
+    allowedUserMentions: ReadonlySet<string>,
+    signal?: AbortSignal,
+  ) => Promise<VisualUploadReceipt>;
   escalateToOperator?: (
     input: OperatorEscalationInput,
     requesterId: string,

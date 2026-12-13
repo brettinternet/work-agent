@@ -456,7 +456,12 @@ describe("DurableAgentBackend lazy tool-group loading", () => {
       };
       expect(parsedError.error).toBe("unknown_or_disabled_tool_groups");
       expect(parsedError.unknown_groups).toEqual(["git_insights", "bogus"]);
-      expect(parsedError.available_groups).toEqual(["github", "schedules", "direct_message"]);
+      expect(parsedError.available_groups).toEqual([
+        "github",
+        "schedules",
+        "direct_message",
+        "visuals",
+      ]);
       // Fail-closed: mixed valid + invalid call must not activate `schedules`.
       expect(toolNames(observedContexts[1]!)).not.toContain(SCHEDULE_TOOL);
 

@@ -13,6 +13,7 @@ import { ESCALATE_TO_OPERATOR_TOOL } from "./escalation.ts";
 import { GITHUB_PR_TOOL } from "./github-pr-tool.ts";
 import { SCHEDULE_TOOL } from "./schedule-tool.ts";
 import { THREAD_HISTORY_TOOL } from "./thread-history-tool.ts";
+import { VISUAL_TOOL } from "./visuals.ts";
 
 export const ENABLE_TOOLS_TOOL = "enable_tools";
 
@@ -72,6 +73,12 @@ const STATIC_GROUPS: ReadonlyArray<ToolGroupSpec> = [
     id: "direct_message",
     summary: "Send a private Slack direct message from the bot to one workspace user",
     tools: [DIRECT_MESSAGE_TOOL],
+  },
+  {
+    id: "visuals",
+    summary:
+      "Render and upload typed PNG charts (bar, line, timeline, stats) to the active Slack thread or DM",
+    tools: [VISUAL_TOOL],
   },
   {
     id: "escalation",

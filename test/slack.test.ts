@@ -320,7 +320,10 @@ describe("SlackAgent transport", () => {
           conversationId: "dm:D1",
           requesterId: "U_ALLOWED",
           prompt: "offline dm",
-          context: { sendDirectMessage: expect.any(Function) },
+          context: {
+            sendDirectMessage: expect.any(Function),
+            sendVisual: expect.any(Function),
+          },
         },
         {
           conversationId: "C1:1709999991.000100",
@@ -329,6 +332,7 @@ describe("SlackAgent transport", () => {
           context: {
             readThreadHistory: expect.any(Function),
             sendDirectMessage: expect.any(Function),
+            sendVisual: expect.any(Function),
           },
         },
       ]);
@@ -553,6 +557,7 @@ describe("SlackAgent transport", () => {
         context: {
           readThreadHistory: expect.any(Function),
           sendDirectMessage: expect.any(Function),
+          sendVisual: expect.any(Function),
         },
       });
     } finally {
@@ -1599,6 +1604,7 @@ describe("SlackAgent transport", () => {
         context: {
           readThreadHistory: expect.any(Function),
           sendDirectMessage: expect.any(Function),
+          sendVisual: expect.any(Function),
         },
       },
       {
@@ -1775,6 +1781,7 @@ describe("SlackAgent transport", () => {
         context: {
           readThreadHistory: expect.any(Function),
           sendDirectMessage: expect.any(Function),
+          sendVisual: expect.any(Function),
         },
       },
       {
@@ -1788,7 +1795,10 @@ describe("SlackAgent transport", () => {
         conversationId: "dm:D1",
         requesterId: "U_ALLOWED",
         prompt: "dm request",
-        context: { sendDirectMessage: expect.any(Function) },
+        context: {
+          sendDirectMessage: expect.any(Function),
+          sendVisual: expect.any(Function),
+        },
       },
       {
         onQueued: expect.any(Function),
@@ -2275,6 +2285,7 @@ describe("SlackAgent transport", () => {
         context: {
           readThreadHistory: expect.any(Function),
           sendDirectMessage: expect.any(Function),
+          sendVisual: expect.any(Function),
         },
       },
       {
@@ -3576,7 +3587,10 @@ describe("SlackAgent transport", () => {
             data: Buffer.from(png).toString("base64"),
           },
         ],
-        context: { sendDirectMessage: expect.any(Function) },
+        context: {
+          sendDirectMessage: expect.any(Function),
+          sendVisual: expect.any(Function),
+        },
       },
       {
         onQueued: expect.any(Function),
