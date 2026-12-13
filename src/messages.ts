@@ -22,7 +22,7 @@ export const CHANNEL_REPLY_GUIDANCE = `<slack-delivery>
 This is a shared Slack channel thread. Reply in about 50–100 words: lead with the answer, then only the important caveat and next step. Skip routine reports, repeated context, and tool narration. Write extensive detail only when requested or genuinely necessary; a reply over ${CHANNEL_REPLY_LIMIT.toLocaleString("en-US")} characters is posted as a short summary with the full text attached as a file.
 </slack-delivery>`;
 
-export const HELP_MESSAGE = `SlackDeskBot commands:
+export const HELP_MESSAGE = `Work Agent commands:
 • !help — show this help
 • !status — show the conversation session
 • !reset — start a fresh session

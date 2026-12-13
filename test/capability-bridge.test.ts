@@ -33,7 +33,7 @@ async function connectBridgeClient(url: string, token: string): Promise<Client> 
 
 describe("turn-scoped internal MCP capability bridge", () => {
   test("authenticates bearer token, validates host/path, and enforces per-request limits", async () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-bridge-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-bridge-"));
     const workspace = join(root, "workspace");
     mkdirSync(workspace);
     let dmCount = 0;
@@ -114,7 +114,7 @@ describe("turn-scoped internal MCP capability bridge", () => {
           repos: ["work-org/repo"],
           reader: async ({ repository }) => {
             if (repository !== "work-org/repo") {
-              throw new Error("Repository is not in SLACK_GITHUB_REPOS");
+              throw new Error("Repository is not in WORK_AGENT_GITHUB_REPOS");
             }
             return { repository, complete: true };
           },
@@ -210,7 +210,7 @@ describe("turn-scoped internal MCP capability bridge", () => {
         });
         expect(ghDenied.isError).toBe(true);
         expect((ghDenied.content as Array<{ text: string }>)[0]?.text).toContain(
-          "not in SLACK_GITHUB_REPOS",
+          "not in WORK_AGENT_GITHUB_REPOS",
         );
 
         // Upstream MCP context tool works without exposing upstream credentials; counts as research.
@@ -253,7 +253,7 @@ describe("turn-scoped internal MCP capability bridge", () => {
   });
 
   test("bridges ClaudeBackend tools with identical budget counting and cleans up turn files", async () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-claude-bridge-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-claude-bridge-"));
     const workspace = join(root, "workspace");
     const home = join(root, "home");
     mkdirSync(workspace);
@@ -431,7 +431,7 @@ describe("turn-scoped internal MCP capability bridge", () => {
   });
 
   test("bridges CodexBackend tools with identical budget counting and cleans up turn files", async () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-codex-bridge-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-codex-bridge-"));
     const workspace = join(root, "workspace");
     const home = join(root, "home");
     mkdirSync(workspace);

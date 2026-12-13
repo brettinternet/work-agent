@@ -95,35 +95,35 @@ function port(environment: NodeJS.ProcessEnv, name: string, fallback: number): n
 export function defaultSocketPath(environment: NodeJS.ProcessEnv = process.env): string {
   const base =
     process.platform === "darwin"
-      ? join(homedir(), "Library", "Application Support", "SlackDeskBot")
-      : environment.XDG_RUNTIME_DIR?.trim() || join(homedir(), ".local", "state", "slack-desk-bot");
+      ? join(homedir(), "Library", "Application Support", "work-agent")
+      : environment.XDG_RUNTIME_DIR?.trim() || join(homedir(), ".local", "state", "work-agent");
   return join(base, "control.sock");
 }
 
 function loadInstructions(environment: NodeJS.ProcessEnv): string | undefined {
-  const inline = optional(environment, "SLACK_AGENT_INSTRUCTIONS");
-  const file = optional(environment, "SLACK_AGENT_INSTRUCTIONS_FILE");
+  const inline = optional(environment, "WORK_AGENT_INSTRUCTIONS");
+  const file = optional(environment, "WORK_AGENT_INSTRUCTIONS_FILE");
 
   if (inline && file) {
-    throw new Error("Set only one of SLACK_AGENT_INSTRUCTIONS or SLACK_AGENT_INSTRUCTIONS_FILE");
+    throw new Error("Set only one of WORK_AGENT_INSTRUCTIONS or WORK_AGENT_INSTRUCTIONS_FILE");
   }
   if (!file) return inline;
   if (!isAbsolute(file)) {
-    throw new Error("SLACK_AGENT_INSTRUCTIONS_FILE must be an absolute path");
+    throw new Error("WORK_AGENT_INSTRUCTIONS_FILE must be an absolute path");
   }
   if (!statSync(file, { throwIfNoEntry: false })?.isFile()) {
-    throw new Error(`SLACK_AGENT_INSTRUCTIONS_FILE is not a file: ${file}`);
+    throw new Error(`WORK_AGENT_INSTRUCTIONS_FILE is not a file: ${file}`);
   }
 
   const instructions = readFileSync(file, "utf8").trim();
-  if (!instructions) throw new Error(`SLACK_AGENT_INSTRUCTIONS_FILE is empty: ${file}`);
+  if (!instructions) throw new Error(`WORK_AGENT_INSTRUCTIONS_FILE is empty: ${file}`);
   return instructions;
 }
 
 export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config {
   const slackBotToken = required(environment, "SLACK_BOT_TOKEN");
   const slackAppToken = required(environment, "SLACK_APP_TOKEN");
-  const configuredWorkspace = required(environment, "SLACK_AGENT_CWD");
+  const configuredWorkspace = required(environment, "WORK_AGENT_CWD");
   const workspace = resolve(configuredWorkspace);
   const allowedUserIds = new Set(
     required(environment, "SLACK_ALLOWED_USER_IDS")
@@ -137,17 +137,17 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
       .map((value) => value.trim())
       .filter(Boolean),
   );
-  const agentBackend = environment.SLACK_AGENT_BACKEND?.trim() || "pi";
-  const agentMode = environment.SLACK_AGENT_MODE?.trim() || "read-only";
-  const agentCommandMode = environment.SLACK_AGENT_COMMAND_MODE?.trim() || "off";
-  const enableRepoFun = optionalBoolean(environment, "SLACK_AGENT_ENABLE_REPO_FUN", false);
-  const codexExecutable = optional(environment, "SLACK_CODEX_EXECUTABLE");
-  const codexHome = optional(environment, "SLACK_CODEX_HOME");
-  const claudeExecutable = optional(environment, "SLACK_CLAUDE_EXECUTABLE");
-  const claudeHome = optional(environment, "SLACK_CLAUDE_HOME");
-  const configuredSessionDir = environment.SLACK_AGENT_SESSION_DIR?.trim();
+  const agentBackend = environment.WORK_AGENT_BACKEND?.trim() || "pi";
+  const agentMode = environment.WORK_AGENT_MODE?.trim() || "read-only";
+  const agentCommandMode = environment.WORK_AGENT_COMMAND_MODE?.trim() || "off";
+  const enableRepoFun = optionalBoolean(environment, "WORK_AGENT_ENABLE_REPO_FUN", false);
+  const codexExecutable = optional(environment, "WORK_AGENT_CODEX_EXECUTABLE");
+  const codexHome = optional(environment, "WORK_AGENT_CODEX_HOME");
+  const claudeExecutable = optional(environment, "WORK_AGENT_CLAUDE_EXECUTABLE");
+  const claudeHome = optional(environment, "WORK_AGENT_CLAUDE_HOME");
+  const configuredSessionDir = environment.WORK_AGENT_SESSION_DIR?.trim();
   const socketPath =
-    optional(environment, "SLACK_AGENT_SOCKET_PATH") ?? defaultSocketPath(environment);
+    optional(environment, "WORK_AGENT_SOCKET_PATH") ?? defaultSocketPath(environment);
 
   if (!slackBotToken.startsWith("xoxb-")) {
     throw new Error("SLACK_BOT_TOKEN must start with xoxb-");
@@ -169,47 +169,47 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     }
   }
   if (agentBackend !== "pi" && agentBackend !== "codex" && agentBackend !== "claude") {
-    throw new Error("SLACK_AGENT_BACKEND must be pi, codex, or claude");
+    throw new Error("WORK_AGENT_BACKEND must be pi, codex, or claude");
   }
   if (agentMode !== "read-only" && agentMode !== "read-write") {
-    throw new Error("SLACK_AGENT_MODE must be read-only or read-write");
+    throw new Error("WORK_AGENT_MODE must be read-only or read-write");
   }
   if (agentCommandMode !== "off" && agentCommandMode !== "brokered") {
-    throw new Error("SLACK_AGENT_COMMAND_MODE must be off or brokered");
+    throw new Error("WORK_AGENT_COMMAND_MODE must be off or brokered");
   }
   if (agentBackend === "codex" && agentMode !== "read-only") {
-    throw new Error("The Codex backend currently supports only SLACK_AGENT_MODE=read-only");
+    throw new Error("The Codex backend currently supports only WORK_AGENT_MODE=read-only");
   }
   if (!isAbsolute(configuredWorkspace)) {
-    throw new Error("SLACK_AGENT_CWD must be an absolute path");
+    throw new Error("WORK_AGENT_CWD must be an absolute path");
   }
   if (!statSync(workspace, { throwIfNoEntry: false })?.isDirectory()) {
-    throw new Error(`SLACK_AGENT_CWD is not a directory: ${workspace}`);
+    throw new Error(`WORK_AGENT_CWD is not a directory: ${workspace}`);
   }
   if (configuredSessionDir && !isAbsolute(configuredSessionDir)) {
-    throw new Error("SLACK_AGENT_SESSION_DIR must be an absolute path");
+    throw new Error("WORK_AGENT_SESSION_DIR must be an absolute path");
   }
   if (codexExecutable && !isAbsolute(codexExecutable)) {
-    throw new Error("SLACK_CODEX_EXECUTABLE must be an absolute path");
+    throw new Error("WORK_AGENT_CODEX_EXECUTABLE must be an absolute path");
   }
   if (codexHome && !isAbsolute(codexHome)) {
-    throw new Error("SLACK_CODEX_HOME must be an absolute path");
+    throw new Error("WORK_AGENT_CODEX_HOME must be an absolute path");
   }
   if (claudeExecutable && !isAbsolute(claudeExecutable)) {
-    throw new Error("SLACK_CLAUDE_EXECUTABLE must be an absolute path");
+    throw new Error("WORK_AGENT_CLAUDE_EXECUTABLE must be an absolute path");
   }
   if (claudeHome && !isAbsolute(claudeHome)) {
-    throw new Error("SLACK_CLAUDE_HOME must be an absolute path");
+    throw new Error("WORK_AGENT_CLAUDE_HOME must be an absolute path");
   }
   if (!isAbsolute(socketPath)) {
-    throw new Error("SLACK_AGENT_SOCKET_PATH must be an absolute path");
+    throw new Error("WORK_AGENT_SOCKET_PATH must be an absolute path");
   }
 
-  if (optional(environment, "SLACK_GITHUB_TOKEN_FILE"))
+  if (optional(environment, "WORK_AGENT_GITHUB_TOKEN_FILE"))
     throw new Error(
-      "SLACK_GITHUB_TOKEN_FILE is no longer used; configure the service owner's gh login",
+      "WORK_AGENT_GITHUB_TOKEN_FILE is no longer used; configure the service owner's gh login",
     );
-  const githubRepos = optional(environment, "SLACK_GITHUB_REPOS");
+  const githubRepos = optional(environment, "WORK_AGENT_GITHUB_REPOS");
   let github: Config["github"];
   if (githubRepos) {
     const repos = githubRepos.split(",").map((repo) => repo.trim());
@@ -221,7 +221,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
           repo.endsWith("/.."),
       )
     )
-      throw new Error("SLACK_GITHUB_REPOS must list explicit org/repo names");
+      throw new Error("WORK_AGENT_GITHUB_REPOS must list explicit org/repo names");
     github = { repos };
     const ghConfigDir = optional(environment, "GH_CONFIG_DIR");
     if (ghConfigDir && statSync(ghConfigDir, { throwIfNoEntry: false })?.isDirectory()) {
@@ -230,16 +230,16 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
         nested === "" ||
         (nested !== ".." && !nested.startsWith(`..${sep}`) && !isAbsolute(nested))
       )
-        throw new Error("GH_CONFIG_DIR must be outside SLACK_AGENT_CWD");
+        throw new Error("GH_CONFIG_DIR must be outside WORK_AGENT_CWD");
     }
   }
 
-  const mcp = loadMcpConfig(workspace, optional(environment, "SLACK_AGENT_MCP_CONFIG_FILE"));
+  const mcp = loadMcpConfig(workspace, optional(environment, "WORK_AGENT_MCP_CONFIG_FILE"));
 
-  const timeoutMs = positiveInteger(environment, "SLACK_AGENT_TIMEOUT_MS", DEFAULTS.timeoutMs);
+  const timeoutMs = positiveInteger(environment, "WORK_AGENT_TIMEOUT_MS", DEFAULTS.timeoutMs);
   const configuredMaxConcurrentConversations = positiveInteger(
     environment,
-    "SLACK_AGENT_MAX_CONCURRENT_CONVERSATIONS",
+    "WORK_AGENT_MAX_CONCURRENT_CONVERSATIONS",
     DEFAULTS.maxConcurrentConversations,
   );
 
@@ -262,32 +262,32 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     github,
     queueLimits: {
       timeoutMs,
-      queueWaitMs: positiveInteger(environment, "SLACK_AGENT_QUEUE_WAIT_MS", DEFAULTS.queueWaitMs),
+      queueWaitMs: positiveInteger(environment, "WORK_AGENT_QUEUE_WAIT_MS", DEFAULTS.queueWaitMs),
       maxQueuedPerConversation: positiveInteger(
         environment,
-        "SLACK_AGENT_MAX_QUEUE_PER_CONVERSATION",
+        "WORK_AGENT_MAX_QUEUE_PER_CONVERSATION",
         DEFAULTS.maxQueuedPerConversation,
       ),
       maxConcurrentConversations:
         agentMode === "read-write" ? 1 : configuredMaxConcurrentConversations,
       maxGlobalQueue: positiveInteger(
         environment,
-        "SLACK_AGENT_MAX_GLOBAL_QUEUE",
+        "WORK_AGENT_MAX_GLOBAL_QUEUE",
         DEFAULTS.maxGlobalQueue,
       ),
       maxPendingPerRequester: positiveInteger(
         environment,
-        "SLACK_AGENT_MAX_PENDING_PER_USER",
+        "WORK_AGENT_MAX_PENDING_PER_USER",
         DEFAULTS.maxPendingPerRequester,
       ),
       rateLimitBurst: positiveInteger(
         environment,
-        "SLACK_AGENT_RATE_LIMIT_BURST",
+        "WORK_AGENT_RATE_LIMIT_BURST",
         DEFAULTS.rateLimitBurst,
       ),
       rateLimitRefillMs: positiveInteger(
         environment,
-        "SLACK_AGENT_RATE_LIMIT_REFILL_MS",
+        "WORK_AGENT_RATE_LIMIT_REFILL_MS",
         DEFAULTS.rateLimitRefillMs,
       ),
     },
@@ -324,16 +324,16 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     sessionDir: configuredSessionDir ? resolve(configuredSessionDir) : undefined,
     maxActiveSessions: positiveInteger(
       environment,
-      "SLACK_AGENT_MAX_ACTIVE_SESSIONS",
+      "WORK_AGENT_MAX_ACTIVE_SESSIONS",
       DEFAULTS.maxActiveSessions,
     ),
     sessionIdleMs: positiveInteger(
       environment,
-      "SLACK_AGENT_SESSION_IDLE_MS",
+      "WORK_AGENT_SESSION_IDLE_MS",
       DEFAULTS.sessionIdleMs,
     ),
-    healthHost: optional(environment, "SLACK_AGENT_HEALTH_HOST") ?? DEFAULTS.healthHost,
-    healthPort: port(environment, "SLACK_AGENT_HEALTH_PORT", DEFAULTS.healthPort),
+    healthHost: optional(environment, "WORK_AGENT_HEALTH_HOST") ?? DEFAULTS.healthHost,
+    healthPort: port(environment, "WORK_AGENT_HEALTH_PORT", DEFAULTS.healthPort),
     socketPath: resolve(socketPath),
   };
 }

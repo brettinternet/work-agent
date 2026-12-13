@@ -198,7 +198,7 @@ describe("AbuseGate", () => {
   });
 
   test("persists operator blocks and fails closed on unreadable state", () => {
-    const directory = mkdtempSync(join(tmpdir(), "slack-desk-abuse-"));
+    const directory = mkdtempSync(join(tmpdir(), "work-agent-abuse-"));
     const statePath = join(directory, "abuse-state.json");
     try {
       gate({ statePath }).block("UUSER");

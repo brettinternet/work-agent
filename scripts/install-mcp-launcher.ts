@@ -4,7 +4,7 @@ import { lstat, mkdir, readFile, realpath, rename, writeFile } from "node:fs/pro
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
-const MARKER = "# Managed by SlackDeskBot task mcp:install";
+const MARKER = "# Managed by Work Agent task mcp:install";
 
 function shell(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
@@ -25,7 +25,7 @@ export async function installMcpLauncher(
   const mise = options.mise ?? Bun.which("mise");
   if (!mise || !isAbsolute(mise)) throw new Error("Mise is not installed or is not on PATH");
   await realpath(mise);
-  const launcherPath = options.launcherPath ?? join(homedir(), ".local", "bin", "slack-desk-mcp");
+  const launcherPath = options.launcherPath ?? join(homedir(), ".local", "bin", "work-agent-mcp");
   const parent = dirname(launcherPath);
   await mkdir(parent, { recursive: true, mode: 0o700 });
   const parentStat = await lstat(parent);
@@ -53,7 +53,7 @@ export async function installMcpLauncher(
   if (existing && (await readFile(launcherPath, "utf8")) === content && existing.mode & 0o111) {
     return launcherPath;
   }
-  const temporaryPath = join(parent, `.slack-desk-mcp-${randomUUID()}`);
+  const temporaryPath = join(parent, `.work-agent-mcp-${randomUUID()}`);
   await writeFile(temporaryPath, content, { mode: 0o700, flag: "wx" });
   // Rename replaces only the verified managed file (or creates the new launcher).
   await rename(temporaryPath, launcherPath);

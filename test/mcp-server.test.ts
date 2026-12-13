@@ -123,7 +123,7 @@ test("MCP advertises lookup and explicit-ID DM and forwards through the socket",
     const stdio = new StdioClientTransport({
       command: process.execPath,
       args: [join(import.meta.dir, "../src/mcp-server.ts")],
-      env: { ...process.env, SLACK_AGENT_SOCKET_PATH: socketPath } as Record<string, string>,
+      env: { ...process.env, WORK_AGENT_SOCKET_PATH: socketPath } as Record<string, string>,
     });
     try {
       await stdioClient.connect(stdio);

@@ -6,7 +6,7 @@
 !.env.example
 node_modules
 coverage
-.slack-desk
+.work-agent
 *.log
 AGENTS.local.md
 CLAUDE.local.md

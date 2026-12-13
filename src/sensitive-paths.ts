@@ -16,7 +16,7 @@ export const SENSITIVE_PATH_RULES: readonly SensitivePathRule[] = [
   { kind: "directory", path: ".pi/agent" },
   { kind: "directory", path: ".config/gh" },
   { kind: "directory", path: ".terraform.d" },
-  { kind: "directory", path: ".slack-desk-bot" },
+  { kind: "directory", path: ".work-agent" },
   { kind: "directory", path: "Library/Keychains" },
   { kind: "basename", name: "auth.json" },
   { kind: "basename", name: "service.env" },

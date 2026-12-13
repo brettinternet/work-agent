@@ -18,12 +18,12 @@ import {
 } from "../src/mcp-context.ts";
 
 function fixture() {
-  const root = mkdtempSync(join(Bun.env.TMPDIR ?? "/tmp", "slack-desk-mcp-test-"));
+  const root = mkdtempSync(join(Bun.env.TMPDIR ?? "/tmp", "work-agent-mcp-test-"));
   const workspace = join(root, "workspace");
   const secrets = join(root, "secrets");
   const globalDir = join(root, "global");
   const explicitDir = join(root, "explicit");
-  mkdirSync(join(workspace, ".slack-desk-bot"), { recursive: true });
+  mkdirSync(join(workspace, ".work-agent"), { recursive: true });
   mkdirSync(secrets);
   mkdirSync(globalDir);
   mkdirSync(explicitDir);
@@ -35,7 +35,7 @@ function fixture() {
     workspace,
     secrets,
     tokenFile,
-    workspaceConfigPath: join(workspace, ".slack-desk-bot", "mcp.json"),
+    workspaceConfigPath: join(workspace, ".work-agent", "mcp.json"),
     globalConfigPath: join(globalDir, "mcp.json"),
     explicitConfigPath: join(explicitDir, "mcp.json"),
   };
@@ -58,7 +58,7 @@ function config(tokenFile: string) {
 }
 
 describe("MCP configuration", () => {
-  test("ignores .slack-desk-bot/mcp.json inside SLACK_AGENT_CWD and loads only operator-owned paths", () => {
+  test("ignores .work-agent/mcp.json inside WORK_AGENT_CWD and loads only operator-owned paths", () => {
     const paths = fixture();
     writeFileSync(paths.workspaceConfigPath, JSON.stringify(config(paths.tokenFile)));
 
@@ -84,20 +84,20 @@ describe("MCP configuration", () => {
     expect(loadedExplicit?.path).toBe(realpathSync(paths.explicitConfigPath));
   });
 
-  test("rejects any SLACK_AGENT_MCP_CONFIG_FILE path that resolves inside SLACK_AGENT_CWD", () => {
+  test("rejects any WORK_AGENT_MCP_CONFIG_FILE path that resolves inside WORK_AGENT_CWD", () => {
     const paths = fixture();
     writeFileSync(paths.workspaceConfigPath, JSON.stringify(config(paths.tokenFile)));
     expect(() => loadMcpConfig(paths.workspace, paths.workspaceConfigPath)).toThrow(
-      "outside SLACK_AGENT_CWD",
+      "outside WORK_AGENT_CWD",
     );
 
     const customConfig = join(paths.workspace, "mcp-config.json");
     writeFileSync(customConfig, JSON.stringify(config(paths.tokenFile)));
-    expect(() => loadMcpConfig(paths.workspace, customConfig)).toThrow("outside SLACK_AGENT_CWD");
+    expect(() => loadMcpConfig(paths.workspace, customConfig)).toThrow("outside WORK_AGENT_CWD");
 
     const symlinkConfig = join(paths.root, "symlink-mcp.json");
     symlinkSync(paths.workspaceConfigPath, symlinkConfig);
-    expect(() => loadMcpConfig(paths.workspace, symlinkConfig)).toThrow("outside SLACK_AGENT_CWD");
+    expect(() => loadMcpConfig(paths.workspace, symlinkConfig)).toThrow("outside WORK_AGENT_CWD");
   });
 
   test("is optional by default and rejects executable transports and workspace tokens", () => {
@@ -121,7 +121,7 @@ describe("MCP configuration", () => {
     writeFileSync(workspaceToken, "secret", { mode: 0o600 });
     writeFileSync(paths.globalConfigPath, JSON.stringify(config(workspaceToken)));
     expect(() => loadMcpConfig(paths.workspace, undefined, paths.globalConfigPath)).toThrow(
-      "outside SLACK_AGENT_CWD",
+      "outside WORK_AGENT_CWD",
     );
   });
 

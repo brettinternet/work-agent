@@ -10,8 +10,8 @@ import { IDENTITY_USAGE, runIdentityCommand } from "./identity-cli.ts";
 import { LocalClient } from "./local-client.ts";
 import type { Schedule, ScheduleInput } from "./schedules.ts";
 
-const USAGE = "Usage: slack-desk --help";
-const HELP = `Usage: slack-desk [--socket <path>] <command> [options]
+const USAGE = "Usage: work-agent --help";
+const HELP = `Usage: work-agent [--socket <path>] <command> [options]
 
 Sessions
   sessions                         List active conversations
@@ -593,7 +593,7 @@ export async function auditDms(
           latest,
         })) as DmAuditMessagesPage;
         if (!Array.isArray(history.threads))
-          throw new Error("DM audit requires a newer running SlackDeskBot; restart the service");
+          throw new Error("DM audit requires a newer running Work Agent; restart the service");
         for (const message of history.messages) emitMessage(message);
         for (const threadTs of history.threads) {
           let threadOldest = effectiveOldest();
@@ -663,12 +663,12 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
     return;
   }
   const socketPath =
-    parsed.socketPath ?? (process.env.SLACK_AGENT_SOCKET_PATH?.trim() || defaultSocketPath());
+    parsed.socketPath ?? (process.env.WORK_AGENT_SOCKET_PATH?.trim() || defaultSocketPath());
   let client: LocalClient;
   try {
     client = await LocalClient.connect(socketPath);
   } catch {
-    throw new Error(`Cannot connect to SlackDeskBot at ${socketPath}`);
+    throw new Error(`Cannot connect to Work Agent at ${socketPath}`);
   }
   try {
     if (parsed.command === "dm-audit") {
@@ -733,7 +733,7 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
 
 if (import.meta.main) {
   main().catch((error) => {
-    const message = error instanceof Error ? error.message : "slack-desk failed";
+    const message = error instanceof Error ? error.message : "work-agent failed";
     console.error(
       message === USAGE || message === IDENTITY_USAGE ? `Invalid arguments. ${USAGE}` : message,
     );

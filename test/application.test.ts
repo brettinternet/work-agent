@@ -78,7 +78,7 @@ function config(): Config {
     sessionIdleMs: 3_600_000,
     healthHost: "127.0.0.1",
     healthPort: 0,
-    socketPath: join(tmpdir(), `slack-desk-application-${process.pid}`, "control.sock"),
+    socketPath: join(tmpdir(), `work-agent-application-${process.pid}`, "control.sock"),
   };
 }
 
@@ -94,7 +94,7 @@ function backend() {
 
 describe("application startup", () => {
   test("shares one McpContextProvider across readiness, backend, and Linear automations and closes it on shutdown", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "slack-desk-app-mcp-"));
+    const dir = mkdtempSync(join(tmpdir(), "work-agent-app-mcp-"));
     const socketPath = join(dir, "control.sock");
     let providersCreated = 0;
     let connects = 0;
@@ -246,7 +246,7 @@ describe("application startup", () => {
   });
   test("resolves all Linux durable state files outside XDG_RUNTIME_DIR", () => {
     const runtimeDir = "/run/user/1234";
-    const expectedStateDir = join(homedir(), ".local", "state", "slack-desk-bot");
+    const expectedStateDir = join(homedir(), ".local", "state", "work-agent");
     expect(
       resolveStateDir(`${runtimeDir}/control.sock`, { XDG_RUNTIME_DIR: runtimeDir }, "linux"),
     ).toBe(expectedStateDir);
@@ -272,8 +272,8 @@ describe("application startup", () => {
       catchUpStatePath: join(expectedStateDir, "slack-catch-up.json"),
     });
     expect(
-      resolveStateDir("/var/lib/slack-desk/control.sock", { XDG_RUNTIME_DIR: runtimeDir }, "linux"),
-    ).toBe("/var/lib/slack-desk");
+      resolveStateDir("/var/lib/work-agent/control.sock", { XDG_RUNTIME_DIR: runtimeDir }, "linux"),
+    ).toBe("/var/lib/work-agent");
     expect(
       resolveStateDir("/run/user/12345/control.sock", { XDG_RUNTIME_DIR: runtimeDir }, "linux"),
     ).toBe("/run/user/12345");
@@ -447,14 +447,14 @@ describe("application startup", () => {
     await application.stop();
   });
 
-  test("fails closed before creating runtime resources when SLACK_AGENT_CWD overlaps credentials or state", async () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-app-isolation-"));
+  test("fails closed before creating runtime resources when WORK_AGENT_CWD overlaps credentials or state", async () => {
+    const root = mkdtempSync(join(tmpdir(), "work-agent-app-isolation-"));
     const fakeHome = join(root, "home");
     const agentDirectory = join(root, "pi-agent");
     const safeWorkspace = join(root, "workspace");
     const codexDir = join(fakeHome, ".codex");
     const ghDir = join(fakeHome, ".config", "gh");
-    const serviceEnvDir = join(fakeHome, ".config", "slack-desk-bot");
+    const serviceEnvDir = join(fakeHome, ".config", "work-agent");
     for (const dir of [fakeHome, agentDirectory, safeWorkspace, codexDir, ghDir, serviceEnvDir]) {
       mkdirSync(dir, { recursive: true });
     }
@@ -490,7 +490,7 @@ describe("application startup", () => {
               createSlackAgent,
             },
           ),
-        ).rejects.toThrow(`SLACK_AGENT_CWD contains ${label}`);
+        ).rejects.toThrow(`WORK_AGENT_CWD contains ${label}`);
         expect(piReady).not.toHaveBeenCalled();
         expect(createBackend).not.toHaveBeenCalled();
         expect(createSlackAgent).not.toHaveBeenCalled();
@@ -581,7 +581,7 @@ describe("application startup", () => {
   });
 
   test("blocks scheduled DMs for removed or abuse-blocked creators while allowing local-operator", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "slack-desk-app-schedules-"));
+    const dir = mkdtempSync(join(tmpdir(), "work-agent-app-schedules-"));
     const socketPath = join(dir, "control.sock");
     const past = "2020-01-01T00:00:00.000Z";
     writeFileSync(

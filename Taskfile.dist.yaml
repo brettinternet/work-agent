@@ -17,7 +17,7 @@ tasks:
       - task: setup:init
 
   start:
-    desc: Start SlackDeskBot
+    desc: Start Work Agent
     cmd: mise exec bun -- bun run start
 
   doctor:

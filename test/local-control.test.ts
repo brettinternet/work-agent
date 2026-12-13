@@ -31,7 +31,7 @@ afterEach(async () => {
 });
 
 async function socketPath(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), "slack-desk-control-"));
+  const directory = await mkdtemp(join(tmpdir(), "work-agent-control-"));
   directories.push(directory);
   return join(directory, "control.sock");
 }
@@ -537,7 +537,7 @@ describe("local conversation control", () => {
     const timedClient = await LocalClient.connect(path, 25);
     try {
       await expect(timedClient.request("find-people", { query: "Bob" })).rejects.toThrow(
-        "SlackDeskBot did not respond in 25 ms",
+        "Work Agent did not respond in 25 ms",
       );
     } finally {
       timedClient.close();
@@ -560,7 +560,7 @@ describe("local conversation control", () => {
     expect((await lstat(path)).mode & 0o777).toBe(0o600);
     expect((await lstat(dirname(path))).mode & 0o777).toBe(0o700);
     await expect(new LocalControlServer({ socketPath: path, coordinator }).start()).rejects.toThrow(
-      "Another SlackDeskBot process",
+      "Another Work Agent process",
     );
 
     const client = await ProtocolClient.connect(path);

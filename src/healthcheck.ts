@@ -1,6 +1,6 @@
 import { DEFAULT_HEALTH_PORT } from "./health.ts";
 
-const port = process.env.SLACK_AGENT_HEALTH_PORT?.trim() || String(DEFAULT_HEALTH_PORT);
+const port = process.env.WORK_AGENT_HEALTH_PORT?.trim() || String(DEFAULT_HEALTH_PORT);
 
 try {
   const response = await fetch(`http://127.0.0.1:${port}/readyz`, {

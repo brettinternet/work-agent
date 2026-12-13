@@ -310,7 +310,7 @@ describe("Pi configuration", () => {
   test("does not load tools from user-level extensions", async () => {
     const agentDir = mkdtempSync(join(tmpdir(), "slack-agent-user-resources-"));
     const workspace = mkdtempSync(join(tmpdir(), "slack-agent-workspace-"));
-    const marker = `__slack_agent_user_extension_${randomUUID().replaceAll("-", "")}`;
+    const marker = `__work_agent_user_extension_${randomUUID().replaceAll("-", "")}`;
     const extensionPath = join(agentDir, "extensions", "user.ts");
     mkdirSync(join(agentDir, "extensions"), { recursive: true });
     writeFileSync(
@@ -345,7 +345,7 @@ describe("Pi configuration", () => {
 
   test("never loads extensions or system prompts from the target workspace", async () => {
     const workspace = mkdtempSync(join(tmpdir(), "slack-agent-trust-"));
-    const marker = `__slack_agent_untrusted_${randomUUID().replaceAll("-", "")}`;
+    const marker = `__work_agent_untrusted_${randomUUID().replaceAll("-", "")}`;
     const extensionPath = join(workspace, ".pi", "extensions", "project.ts");
     mkdirSync(join(workspace, ".pi", "extensions"), { recursive: true });
     writeFileSync(

@@ -17,7 +17,7 @@ import { SlackCatchUpStore } from "../src/slack-catch-up-store.ts";
 
 describe("writeJsonAtomic", () => {
   test("creates missing parent directories (0o700) and writes owner-only JSON (0o600)", () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-json-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-json-"));
     try {
       const nestedDir = join(root, "state", "nested");
       const target = join(nestedDir, "data.json");
@@ -33,7 +33,7 @@ describe("writeJsonAtomic", () => {
   });
 
   test("leaves no orphan temp files when rename or serialization fails", () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-json-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-json-"));
     try {
       const directoryTarget = join(root, "occupied");
       mkdirSync(directoryTarget);
@@ -51,7 +51,7 @@ describe("writeJsonAtomic", () => {
 
 describe("JsonStateStore", () => {
   test("quarantines corrupt files and emits a structured operator_error log with moved_to", () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-json-store-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-json-store-"));
     try {
       const target = join(root, "state.json");
       writeFileSync(target, "{not valid json");
@@ -83,7 +83,7 @@ describe("JsonStateStore", () => {
   });
 
   test("fails closed without quarantining when onCorrupt is throw", () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-json-store-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-json-store-"));
     try {
       const target = join(root, "state.json");
       writeFileSync(target, "{bad");
@@ -105,7 +105,7 @@ describe("JsonStateStore", () => {
 
 describe("SlackCatchUpStore", () => {
   test("quarantines corrupt catch-up state, logs operator_error, and reinitializes v1 schema", () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-catch-up-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-catch-up-"));
     try {
       const target = join(root, "slack-catch-up.json");
       writeFileSync(target, '{"version":99}');

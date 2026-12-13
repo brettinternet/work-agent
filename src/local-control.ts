@@ -468,7 +468,7 @@ async function prepareSocketPath(socketPath: string): Promise<void> {
     throw new Error("Local control socket path is occupied by an unsafe file");
   }
   if (await socketAcceptsConnections(socketPath)) {
-    throw new Error("Another SlackDeskBot process owns the local control socket");
+    throw new Error("Another Work Agent process owns the local control socket");
   }
   await unlink(socketPath);
 }

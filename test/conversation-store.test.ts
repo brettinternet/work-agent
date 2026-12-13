@@ -14,7 +14,7 @@ const isValid = (mapping: Mapping) =>
   typeof mapping.sessionId === "string" && Number.isFinite(mapping.lastActiveAt);
 
 function fixture() {
-  const directory = mkdtempSync(join(tmpdir(), "slack-desk-store-"));
+  const directory = mkdtempSync(join(tmpdir(), "work-agent-store-"));
   return { directory, path: join(directory, "conversations.json") };
 }
 

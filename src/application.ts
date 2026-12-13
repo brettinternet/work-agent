@@ -142,7 +142,7 @@ export function resolveStateDir(
 ): string {
   const runtimeDir = environment.XDG_RUNTIME_DIR?.trim();
   return platform !== "darwin" && runtimeDir && isInsideDirectory(socketPath, runtimeDir)
-    ? join(homedir(), ".local", "state", "slack-desk-bot")
+    ? join(homedir(), ".local", "state", "work-agent")
     : dirname(socketPath);
 }
 
@@ -185,7 +185,7 @@ export async function startApplication(
   );
   if (overlap) {
     throw new Error(
-      `SLACK_AGENT_CWD contains ${overlap}; choose a workspace that cannot expose service credentials`,
+      `WORK_AGENT_CWD contains ${overlap}; choose a workspace that cannot expose service credentials`,
     );
   }
 
@@ -361,7 +361,7 @@ export async function startApplication(
     agent.dispose();
     await mcpProvider?.close().catch(() => {});
     throw new Error(
-      `Health port ${config.healthPort} is unavailable; stop its listener or change SLACK_AGENT_HEALTH_PORT`,
+      `Health port ${config.healthPort} is unavailable; stop its listener or change WORK_AGENT_HEALTH_PORT`,
     );
   }
 

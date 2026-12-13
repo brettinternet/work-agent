@@ -25,8 +25,8 @@ const search = (query: string, directory: readonly SlackDirectoryUser[] = users)
 afterEach(() => {
   // Explicit mappings are a fixture local to this owned temporary directory.
   try {
-    unlinkSync(join(repository, ".slack-desk-bot", "identities.yaml"));
-    rmdirSync(join(repository, ".slack-desk-bot"));
+    unlinkSync(join(repository, ".work-agent", "identities.yaml"));
+    rmdirSync(join(repository, ".work-agent"));
   } catch {}
 });
 
@@ -48,8 +48,8 @@ test("returns exact email, handle, and ambiguous name candidates without exposin
 });
 
 test("resolves an explicit Git email mapping and rejects unsafe searches", () => {
-  mkdirSync(join(repository, ".slack-desk-bot"), { recursive: true });
-  linkIdentity(join(repository, ".slack-desk-bot", "identities.yaml"), "U2", "old@example.test");
+  mkdirSync(join(repository, ".work-agent"), { recursive: true });
+  linkIdentity(join(repository, ".work-agent", "identities.yaml"), "U2", "old@example.test");
   expect(search("OLD@example.test")).toEqual([
     { userId: "U2", name: "Alex Rivera", handle: "arivera", match: "git_email" },
   ]);
@@ -58,8 +58,8 @@ test("resolves an explicit Git email mapping and rejects unsafe searches", () =>
 });
 
 test("falls back to exact profile email when optional identity config is malformed", () => {
-  mkdirSync(join(repository, ".slack-desk-bot"), { recursive: true });
-  writeFileSync(join(repository, ".slack-desk-bot", "identities.yaml"), "invalid: yaml");
+  mkdirSync(join(repository, ".work-agent"), { recursive: true });
+  writeFileSync(join(repository, ".work-agent", "identities.yaml"), "invalid: yaml");
   expect(search("alex@work.test")).toEqual([
     { userId: "U1", name: "Alex Kim", handle: "alex", match: "email" },
   ]);

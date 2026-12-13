@@ -1,4 +1,4 @@
-# SlackDeskBot
+# Work Agent
 
 Your local coding agent, answering in Slack with context from your codebase. It uses your existing agent config and credentials and exposes only the tools you enable.
 
@@ -16,8 +16,8 @@ Codex and Claude are macOS-only because they are confined with Seatbelt.
 ## Quick start
 
 ```sh
-git clone https://github.com/brettinternet/slack-desk-bot.git
-cd slack-desk-bot
+git clone https://github.com/brettinternet/work-agent.git
+cd work-agent
 mise install
 mise exec task -- task init
 ```
@@ -32,7 +32,7 @@ Create the Slack app:
 Socket Mode means no public endpoint. Authenticate Pi (`pi`, `/login`, pick a model), then:
 
 ```sh
-cp .env.example .env   # tokens, absolute SLACK_AGENT_CWD, SLACK_ALLOWED_USER_IDS
+cp .env.example .env   # tokens, absolute WORK_AGENT_CWD, SLACK_ALLOWED_USER_IDS
 task doctor            # checks settings, tokens, paths, ports, Slack, backend
 hum up                 # hum status | hum logs agent | hum down
 ```
@@ -44,10 +44,10 @@ All settings are in [`.env.example`](.env.example). Run `task doctor` after any 
 ### Pi (default)
 
 ```dotenv
-SLACK_AGENT_BACKEND=pi
+WORK_AGENT_BACKEND=pi
 ```
 
-Model settings, `models.json`, and `auth.json` come from the Pi agent directory shown by `task doctor`. Its extensions, skills, and prompt templates are not loaded. Tools are limited by `SLACK_AGENT_MODE` and `SLACK_AGENT_COMMAND_MODE`, checked again on every call.
+Model settings, `models.json`, and `auth.json` come from the Pi agent directory shown by `task doctor`. Its extensions, skills, and prompt templates are not loaded. Tools are limited by `WORK_AGENT_MODE` and `WORK_AGENT_COMMAND_MODE`, checked again on every call.
 
 Pi runs in-process with direct tool extensions. Claude and Codex get the same request-scoped bot tools (thread history, DMs, schedules, watches, GitHub PRs, brokered commands, and MCP context) through an ephemeral, turn-scoped internal MCP capability bridge without receiving raw service credentials or `control.sock` access.
 
@@ -55,29 +55,29 @@ Pi runs in-process with direct tool extensions. Claude and Codex get the same re
 
 ```sh
 mise use -g codex@latest
-export CODEX_HOME="$HOME/Library/Application Support/SlackDeskBot/codex"
+export CODEX_HOME="$HOME/Library/Application Support/work-agent/codex"
 mkdir -p "$CODEX_HOME" && codex login
 ```
 
 ```dotenv
-SLACK_AGENT_BACKEND=codex
-SLACK_AGENT_MODE=read-only          # read-write is unsupported
-SLACK_CODEX_HOME=/Users/you/Library/Application Support/SlackDeskBot/codex
-SLACK_CODEX_EXECUTABLE=/abs/codex   # only if codex isn't on the LaunchAgent PATH
+WORK_AGENT_BACKEND=codex
+WORK_AGENT_MODE=read-only          # read-write is unsupported
+WORK_AGENT_CODEX_HOME=/Users/you/Library/Application Support/work-agent/codex
+WORK_AGENT_CODEX_EXECUTABLE=/abs/codex   # only if codex isn't on the LaunchAgent PATH
 ```
 
-Threads persist under `SLACK_CODEX_HOME`, so Slack and `slack-desk attach` resume across restarts.
+Threads persist under `WORK_AGENT_CODEX_HOME`, so Slack and `work-agent attach` resume across restarts.
 
 ### Claude
 
 ```sh
-export CLAUDE_CONFIG_DIR="$HOME/Library/Application Support/SlackDeskBot/claude"
+export CLAUDE_CONFIG_DIR="$HOME/Library/Application Support/work-agent/claude"
 mkdir -p "$CLAUDE_CONFIG_DIR" && claude auth login
 ```
 
 ```dotenv
-SLACK_AGENT_BACKEND=claude
-# optional: SLACK_CLAUDE_HOME, SLACK_CLAUDE_EXECUTABLE
+WORK_AGENT_BACKEND=claude
+# optional: WORK_AGENT_CLAUDE_HOME, WORK_AGENT_CLAUDE_EXECUTABLE
 ```
 
 | Mode       | Tools                                          |
@@ -149,12 +149,12 @@ Requester DMs may mention only the recipient and requester, max five per request
 Schedules send DMs as the bot. Only the creator (or a `SLACK_OPERATOR_USER_IDS` member) manages one from Slack; the CLI manages all. Recurring schedules need an explicit time zone.
 
 ```sh
-slack-desk schedule add U0123 --at 2026-12-01T09:00:00-05:00 Deploy finished
-slack-desk schedule add U0123 --daily 09:00 --tz America/New_York Morning update
-slack-desk schedule add U0123 --weekly 1,3,5 --time 09:00 --tz America/New_York Standup  # 0=Sun
-slack-desk schedule list
-slack-desk schedule update <id> U0123 --at 2026-12-02T09:00:00-05:00 Revised text
-slack-desk schedule cancel <id>
+work-agent schedule add U0123 --at 2026-12-01T09:00:00-05:00 Deploy finished
+work-agent schedule add U0123 --daily 09:00 --tz America/New_York Morning update
+work-agent schedule add U0123 --weekly 1,3,5 --time 09:00 --tz America/New_York Standup  # 0=Sun
+work-agent schedule list
+work-agent schedule update <id> U0123 --at 2026-12-02T09:00:00-05:00 Revised text
+work-agent schedule cancel <id>
 ```
 
 | Missed while down   | Result                               |
@@ -166,30 +166,30 @@ slack-desk schedule cancel <id>
 Watches poll every 15 minutes and DM the creator once on a match. They expire after 30 days and report after three failed checks. Existing matches are reported up front instead of creating a watch.
 
 ```sh
-slack-desk automation list
-slack-desk automation pause <id>
-slack-desk automation resume <id>
-slack-desk automation cancel <id>
+work-agent automation list
+work-agent automation pause <id>
+work-agent automation resume <id>
+work-agent automation cancel <id>
 ```
 
-| Source | Matches                                                 | Requires                   |
-| ------ | ------------------------------------------------------- | -------------------------- |
-| Linear | `completed` status type, or a named status              | MCP `get_issue`            |
-| GitHub | PR merged (closed-unmerged doesn't count), issue closed | `SLACK_GITHUB_REPOS`, `gh` |
+| Source | Matches                                                 | Requires                        |
+| ------ | ------------------------------------------------------- | ------------------------------- |
+| Linear | `completed` status type, or a named status              | MCP `get_issue`                 |
+| GitHub | PR merged (closed-unmerged doesn't count), issue closed | `WORK_AGENT_GITHUB_REPOS`, `gh` |
 
-Schedules and watches are stored in owner-only `schedules.json` and `automations.json` beside the socket (on Linux with `XDG_RUNTIME_DIR`: `~/.local/state/slack-desk-bot/`). Watches pause for users removed from the allowlist and stay idle if their source is unconfigured.
+Schedules and watches are stored in owner-only `schedules.json` and `automations.json` beside the socket (on Linux with `XDG_RUNTIME_DIR`: `~/.local/state/work-agent/`). Watches pause for users removed from the allowlist and stay idle if their source is unconfigured.
 
 ## GitHub
 
 ```dotenv
-SLACK_GITHUB_REPOS=work-org/repo,work-org/other   # exact, no wildcards
+WORK_AGENT_GITHUB_REPOS=work-org/repo,work-org/other   # exact, no wildcards
 ```
 
 ```sh
 gh auth login && gh auth status --hostname github.com
 ```
 
-Run `gh` as the service's OS user with the same `GH_CONFIG_DIR`, kept outside `SLACK_AGENT_CWD`. Containers include `gh` but need an authenticated config mounted for the `bun` user.
+Run `gh` as the service's OS user with the same `GH_CONFIG_DIR`, kept outside `WORK_AGENT_CWD`. Containers include `gh` but need an authenticated config mounted for the `bun` user.
 
 This enables GitHub watches and the read-only `github_pr` tool. It reads PR metadata, diffs, files, checks, comments, reviews, and file contents at base or head, all pinned to the head SHA. It can't comment, review, merge, or fetch, so reviews stay in Slack. The agent only supplies a repo, PR number, and validated paging/path arguments.
 
@@ -198,24 +198,24 @@ This enables GitHub watches and the read-only `github_pr` tool. It reads PR meta
 
 ## Local CLI
 
-The service owns every session. `slack-desk` connects over an owner-only Unix socket.
+The service owns every session. `work-agent` connects over an owner-only Unix socket.
 
 ```sh
 bun link                                  # once
-slack-desk sessions
-slack-desk attach f82ab719                # --history 50, --no-history
-slack-desk dm U0123 Deploy finished       # as the bot, people only
-slack-desk dm audit                       # last 100 bot DMs
-slack-desk dm audit --to U0123
-slack-desk dm audit --since 2026-03-01 --json
-slack-desk channel leave C0123            # or G… for private
-slack-desk automation list                # list watches/automations
-slack-desk automation pause <id>          # or resume / cancel
-slack-desk abuse list                     # blocks, grants, recent abuse events
-slack-desk abuse block U0123 --for 1d     # permanent without --for
-slack-desk abuse unblock U0123            # also clears a cooldown
-slack-desk abuse grant U0123 --for 2h     # elevated budgets; default 1h, max 24h
-slack-desk abuse revoke U0123
+work-agent sessions
+work-agent attach f82ab719                # --history 50, --no-history
+work-agent dm U0123 Deploy finished       # as the bot, people only
+work-agent dm audit                       # last 100 bot DMs
+work-agent dm audit --to U0123
+work-agent dm audit --since 2026-03-01 --json
+work-agent channel leave C0123            # or G… for private
+work-agent automation list                # list watches/automations
+work-agent automation pause <id>          # or resume / cancel
+work-agent abuse list                     # blocks, grants, recent abuse events
+work-agent abuse block U0123 --for 1d     # permanent without --for
+work-agent abuse unblock U0123            # also clears a cooldown
+work-agent abuse grant U0123 --for 2h     # elevated budgets; default 1h, max 24h
+work-agent abuse revoke U0123
 ```
 
 Inside `attach`, type prompts or `/status`, `/cancel`, `/quit`. Slack and terminal prompts share one queue, and terminal turns post back to the Slack thread with attribution. Detaching leaves the session running.
@@ -224,18 +224,18 @@ Inside `attach`, type prompts or `/status`, `/cancel`, `/quit`. Slack and termin
 
 Required scopes: `channels:read`, `channels:manage`, `groups:read`, `groups:write`, `im:read`, `users:read`, `users:read.email`.
 
-Socket: `~/Library/Application Support/SlackDeskBot/control.sock`. Override it with `SLACK_AGENT_SOCKET_PATH` or `--socket <path>`.
+Socket: `~/Library/Application Support/work-agent/control.sock`. Override it with `WORK_AGENT_SOCKET_PATH` or `--socket <path>`.
 
 ## MCP server for local agents
 
 Lets other local agents look people up and DM them through the running bot.
 
 ```sh
-task mcp:install   # → ~/.local/bin/slack-desk-mcp
+task mcp:install   # → ~/.local/bin/work-agent-mcp
 ```
 
 ```json
-{ "mcpServers": { "slack-desk": { "command": "/Users/you/.local/bin/slack-desk-mcp" } } }
+{ "mcpServers": { "work-agent": { "command": "/Users/you/.local/bin/work-agent-mcp" } } }
 ```
 
 | Tool                     | Does                                                   |
@@ -248,8 +248,8 @@ Replies don't flow back. A timeout may mean the message was sent anyway, so chec
 ## Custom instructions
 
 ```dotenv
-SLACK_AGENT_INSTRUCTIONS="Be concise; don't narrate tool use."
-# or SLACK_AGENT_INSTRUCTIONS_FILE=/abs/instructions.md
+WORK_AGENT_INSTRUCTIONS="Be concise; don't narrate tool use."
+# or WORK_AGENT_INSTRUCTIONS_FILE=/abs/instructions.md
 ```
 
 These are added to Pi's system prompt, Claude's `--append-system-prompt`, or Codex's `developer_instructions`. The repo's `AGENTS.md` still applies. Restart after changing them.
@@ -257,35 +257,35 @@ These are added to Pi's system prompt, Claude's `--append-system-prompt`, or Cod
 ## Brokered commands (Pi)
 
 ```dotenv
-SLACK_AGENT_COMMAND_MODE=brokered
+WORK_AGENT_COMMAND_MODE=brokered
 ```
 
 Fixed read-only tools, with no shell:
 
-| Tool          | Reports                                                                                                     |
-| ------------- | ----------------------------------------------------------------------------------------------------------- |
-| `git_inspect` | Status, log, diff, blame, contributors, hotspots, bus factor, Slack names                                   |
-| `system_info` | Battery, uptime, versions, disk, memory, thermal, power, process health                                     |
-| `repo_fun`    | Optional (`SLACK_AGENT_ENABLE_REPO_FUN=true`): repo personality, birthday, commit weather, fortunes, trivia |
+| Tool          | Reports                                                                                                    |
+| ------------- | ---------------------------------------------------------------------------------------------------------- |
+| `git_inspect` | Status, log, diff, blame, contributors, hotspots, bus factor, Slack names                                  |
+| `system_info` | Battery, uptime, versions, disk, memory, thermal, power, process health                                    |
+| `repo_fun`    | Optional (`WORK_AGENT_ENABLE_REPO_FUN=true`): repo personality, birthday, commit weather, fortunes, trivia |
 
-Git runs as `/usr/bin/git` with fixed args and no hooks, pager, config, remotes, or writes. In nested layouts it resolves repos under `SLACK_AGENT_CWD`. On Linux, `system_info` reports the container, not the host.
+Git runs as `/usr/bin/git` with fixed args and no hooks, pager, config, remotes, or writes. In nested layouts it resolves repos under `WORK_AGENT_CWD`. On Linux, `system_info` reports the container, not the host.
 
 Git authors match Slack users by email, never by name. Add aliases with:
 
 ```sh
-slack-desk identities scan                                   # report only
-slack-desk identities link U012ABC brett@users.noreply.github.com
-slack-desk identities link U012ABC brett@company.com --global
+work-agent identities scan                                   # report only
+work-agent identities link U012ABC brett@users.noreply.github.com
+work-agent identities link U012ABC brett@company.com --global
 ```
 
-Project mappings in `.slack-desk-bot/identities.yaml` override global ones in `~/.config/slack-desk-bot/identities.yaml`.
+Project mappings in `.work-agent/identities.yaml` override global ones in `~/.config/work-agent/identities.yaml`.
 
 ## MCP context (Pi)
 
-Expose an allowlisted set of tools from Streamable HTTP MCP servers. The config is read from the first operator-owned path that exists (always outside `SLACK_AGENT_CWD`):
+Expose an allowlisted set of tools from Streamable HTTP MCP servers. The config is read from the first operator-owned path that exists (always outside `WORK_AGENT_CWD`):
 
-1. `SLACK_AGENT_MCP_CONFIG_FILE`
-2. `~/.config/slack-desk-bot/mcp.json`
+1. `WORK_AGENT_MCP_CONFIG_FILE`
+2. `~/.config/work-agent/mcp.json`
 
 ```json
 {
@@ -307,7 +307,7 @@ Expose an allowlisted set of tools from Streamable HTTP MCP servers. The config 
 }
 ```
 
-Only listed tools are registered, and calls are checked again at runtime. URLs must be HTTPS or loopback HTTP. `stdio` isn't supported, config and token files must be outside `SLACK_AGENT_CWD`, and destructive tools are rejected. A `schemaSha256` mismatch fails startup. Use read-only credentials. Notion's hosted MCP isn't read-only, so put a read-only adapter in front of it. See [docs/mcp-linear.md](docs/mcp-linear.md).
+Only listed tools are registered, and calls are checked again at runtime. URLs must be HTTPS or loopback HTTP. `stdio` isn't supported, config and token files must be outside `WORK_AGENT_CWD`, and destructive tools are rejected. A `schemaSha256` mismatch fails startup. Use read-only credentials. Notion's hosted MCP isn't read-only, so put a read-only adapter in front of it. See [docs/mcp-linear.md](docs/mcp-linear.md).
 
 ## Limits
 
@@ -337,14 +337,14 @@ Every admitted turn has a budget for tool calls, research calls (web, MCP, and G
 | User with an `abuse grant` (max 24 hours) | Elevated | Allowed              |
 | `SLACK_OPERATOR_USER_IDS`                 | Elevated | Allowed              |
 
-Standard budgets fit normal engineering questions, and elevated ones are bounded too; wall time never exceeds `SLACK_AGENT_TIMEOUT_MS`. High-budget means explicitly asking for open-ended or exhaustive research, or large source, search, or tool-call counts. Detailed or in-depth engineering questions aren't high-budget. Whether work is worth a larger budget is decided by operator authorization, not by a model judging how serious the request seems. The exact thresholds and matching rules are deliberately left out of this document.
+Standard budgets fit normal engineering questions, and elevated ones are bounded too; wall time never exceeds `WORK_AGENT_TIMEOUT_MS`. High-budget means explicitly asking for open-ended or exhaustive research, or large source, search, or tool-call counts. Detailed or in-depth engineering questions aren't high-budget. Whether work is worth a larger budget is decided by operator authorization, not by a model judging how serious the request seems. The exact thresholds and matching rules are deliberately left out of this document.
 
-Operators are exempt from content rules and can't be blocked. Blocks and grants are stored in `abuse-state.json` beside the control socket (on Linux with `XDG_RUNTIME_DIR`: `~/.local/state/slack-desk-bot/`), and a corrupt file stops startup rather than silently unblocking anyone. Abuse events are reason-coded (`duplicate`, `spam`, `high_budget`, `cooldown`, `blocked`, `tool_budget`, `research_budget`, `output_budget`) with user and conversation IDs only. They're logged once per dedupe window and kept in memory for `slack-desk abuse list`. Prompts and file contents are never recorded.
+Operators are exempt from content rules and can't be blocked. Blocks and grants are stored in `abuse-state.json` beside the control socket (on Linux with `XDG_RUNTIME_DIR`: `~/.local/state/work-agent/`), and a corrupt file stops startup rather than silently unblocking anyone. Abuse events are reason-coded (`duplicate`, `spam`, `high_budget`, `cooldown`, `blocked`, `tool_budget`, `research_budget`, `output_budget`) with user and conversation IDs only. They're logged once per dedupe window and kept in memory for `work-agent abuse list`. Prompts and file contents are never recorded.
 
 ## Health
 
 ```sh
-curl -fsS "http://127.0.0.1:${SLACK_AGENT_HEALTH_PORT:-3210}/readyz"
+curl -fsS "http://127.0.0.1:${WORK_AGENT_HEALTH_PORT:-3210}/readyz"
 ```
 
 | Endpoint   | Returns                                                              |
@@ -356,12 +356,12 @@ Responses include uptime, queue counts, and connection state, but no prompts, ID
 
 ## Linux container
 
-Image: `ghcr.io/brettinternet/slack-desk-bot` (`main`, `sha-…`, `v*`; amd64 and arm64). Pi only.
+Image: `ghcr.io/brettinternet/work-agent` (`main`, `sha-…`, `v*`; amd64 and arm64). Pi only.
 
 ```sh
 export SLACK_BOT_TOKEN=xoxb-... SLACK_APP_TOKEN=xapp-... SLACK_ALLOWED_USER_IDS=U0123
-export SLACK_AGENT_WORKSPACE=/abs/repo
-export SLACK_DESK_PI_AGENT_DIR="$HOME/.pi/agent"   # from task doctor
+export WORK_AGENT_WORKSPACE=/abs/repo
+export WORK_AGENT_PI_AGENT_DIR="$HOME/.pi/agent"   # from task doctor
 docker compose up -d                                # or: docker compose build first
 docker compose logs -f agent
 docker compose exec agent bun src/local-cli.ts sessions
@@ -371,48 +371,48 @@ docker compose exec agent bun src/local-cli.ts sessions
 | --------------------- | ----------------------------------- | ---------------------- |
 | `/workspace`          | Repo(s) for the agent               | Read-only by default   |
 | `/config/pi-agent`    | Pi auth and models (locks, refresh) | Writable               |
-| `/var/lib/slack-desk` | Sessions, socket, checkpoints       | Writable, one instance |
+| `/var/lib/work-agent` | Sessions, socket, checkpoints       | Writable, one instance |
 
-Writes need both `SLACK_AGENT_MODE=read-write` and `SLACK_AGENT_WORKSPACE_READ_ONLY=false`. Don't mount the Docker socket, your home directory, or credentials under `/workspace`. Health is published on host loopback only.
+Writes need both `WORK_AGENT_MODE=read-write` and `WORK_AGENT_WORKSPACE_READ_ONLY=false`. Don't mount the Docker socket, your home directory, or credentials under `/workspace`. Health is published on host loopback only.
 
 ## macOS service
 
 ```sh
-mkdir -p ~/.config/slack-desk-bot "$HOME/Library/Application Support/SlackDeskBot/sessions"
-cp .env.example ~/.config/slack-desk-bot/service.env
-chmod 600 ~/.config/slack-desk-bot/service.env
-# edit: tokens, allowed users, SLACK_AGENT_CWD, SLACK_AGENT_SESSION_DIR
-set -a; source ~/.config/slack-desk-bot/service.env; set +a
+mkdir -p ~/.config/work-agent "$HOME/Library/Application Support/work-agent/sessions"
+cp .env.example ~/.config/work-agent/service.env
+chmod 600 ~/.config/work-agent/service.env
+# edit: tokens, allowed users, WORK_AGENT_CWD, WORK_AGENT_SESSION_DIR
+set -a; source ~/.config/work-agent/service.env; set +a
 task doctor && task service:install
 ```
 
 ```sh
 hum status | hum logs agent | hum restart agent | hum down
-launchctl bootout "gui/$(id -u)" ~/Library/LaunchAgents/com.slackdeskbot.agent.plist
+task service:status | task service:logs | task service:restart | task service:stop | task service:uninstall
 ```
 
 Upgrade (stop and back up first):
 
 ```sh
 git pull --ff-only && mise install && bun install --frozen-lockfile
-task check && task test && task doctor && task service:install
+task ci && task doctor && task service:restart
 ```
 
 To roll back, unload the LaunchAgent, check out the previous tag, and reinstall.
 
 ### Backup
 
-Stop the service first. Back up the session directory (plus `<home>.service/conversations.json` for Codex/Claude) and the durable state files beside the socket (`schedules.json`, `automations.json`, `abuse-state.json`, `slack-catch-up.json`, `slack-denials.json`, `slack-thread-replies.json`; on Linux with `XDG_RUNTIME_DIR`: `~/.local/state/slack-desk-bot/`).
+Stop the service first. Back up the session directory (plus `<home>.service/conversations.json` for Codex/Claude) and the durable state files beside the socket (`schedules.json`, `automations.json`, `abuse-state.json`, `slack-catch-up.json`, `slack-denials.json`, `slack-thread-replies.json`; on Linux with `XDG_RUNTIME_DIR`: `~/.local/state/work-agent/`).
 
 ```sh
-tar -C "$HOME/Library/Application Support/SlackDeskBot" -czf "sessions-$(date +%Y%m%d).tgz" sessions
+tar -C "$HOME/Library/Application Support/work-agent" -czf "sessions-$(date +%Y%m%d).tgz" sessions
 ```
 
-| Backend | Sessions                  | Offline resume (service stopped)                |
-| ------- | ------------------------- | ----------------------------------------------- |
-| Pi      | `SLACK_AGENT_SESSION_DIR` | `pi --session <file>` (on a copy)               |
-| Codex   | `SLACK_CODEX_HOME`        | `CODEX_HOME=<home> codex resume <thread-id>`    |
-| Claude  | `SLACK_CLAUDE_HOME`       | `CLAUDE_CONFIG_DIR=<home> claude --resume <id>` |
+| Backend | Sessions                 | Offline resume (service stopped)                |
+| ------- | ------------------------ | ----------------------------------------------- |
+| Pi      | `WORK_AGENT_SESSION_DIR` | `pi --session <file>` (on a copy)               |
+| Codex   | `WORK_AGENT_CODEX_HOME`  | `CODEX_HOME=<home> codex resume <thread-id>`    |
+| Claude  | `WORK_AGENT_CLAUDE_HOME` | `CLAUDE_CONFIG_DIR=<home> claude --resume <id>` |
 
 Never merge session directories or run two instances against one.
 
@@ -420,7 +420,7 @@ Never merge session directories or run two instances against one.
 
 1. `task doctor` passes and `/readyz` returns 200.
 2. DM `!help`, then send a prompt and get a reply.
-3. `slack-desk attach <id>`, then alternate Slack and terminal turns. Both should land in the same session and thread.
+3. `work-agent attach <id>`, then alternate Slack and terminal turns. Both should land in the same session and thread.
 
 ## Security
 
@@ -428,7 +428,7 @@ Never merge session directories or run two instances against one.
 | ------------- | --------------------------------------------------------------------------------------------------------- |
 | Invocation    | `SLACK_ALLOWED_USER_IDS` (Profile → More → Copy member ID); operators can cancel any request              |
 | Default tools | `read`, `grep`, `find`, `ls`. `read-write` adds `edit`, `write` and allows one conversation               |
-| Path scope    | Confined to `SLACK_AGENT_CWD`; symlinks resolved                                                          |
+| Path scope    | Confined to `WORK_AGENT_CWD`; symlinks resolved                                                           |
 | Blocked paths | `.env`, `.env.*` (including templates), `.ssh`, `.git/`, keys, cloud creds, `.netrc`, `.npmrc`, `.pypirc` |
 | Repo `.pi/`   | Cannot inject extensions, settings, or prompts                                                            |
 | Socket        | `0600` in a `0700` dir, no TCP; any same-user process is the operator                                     |
@@ -440,11 +440,12 @@ Codex and Claude also run under Seatbelt. They can read only the workspace, thei
 ## Development
 
 ```sh
-task check    # types + format
+task ci       # security + static checks + tests
+task check    # biome + shellcheck + prettier + types + config
 task test
-task fix      # format
+task fix      # format + safe lint fixes
 ```
 
 To add a backend, implement `AgentBackend` ([`src/agent.ts`](src/agent.ts)), register it in [`src/backend-table.ts`](src/backend-table.ts), and keep it narrow: conversation ID + prompt in, text out. Hum exposes processes to coding agents via [`.mcp.json`](.mcp.json).
 
-`package.json` patches `@slack/socket-mode` to import `undici-real` because Bun 1.4.4's built-in `undici` shim ignores custom `Agent({ connect })` dispatchers on `WebSocket`, preventing `SlackWebSocket` from capturing and force-destroying stalled peer sockets during cleanup. Remove `patches/@slack%2Fsocket-mode@3.2.0.patch` and `undici-real` once Bun honors `WebSocket` `{ dispatcher }` `connect` hooks (tracked in [`test/config-documents.test.ts`](test/config-documents.test.ts)).
+`package.json` patches `@slack/socket-mode` to import `undici-real` because Bun 1.4.5's built-in `undici` shim ignores custom `Agent({ connect })` dispatchers on `WebSocket`, preventing `SlackWebSocket` from capturing and force-destroying stalled peer sockets during cleanup. Remove `patches/@slack%2Fsocket-mode@3.2.0.patch` and `undici-real` once Bun honors `WebSocket` `{ dispatcher }` `connect` hooks (tracked in [`test/config-documents.test.ts`](test/config-documents.test.ts)).

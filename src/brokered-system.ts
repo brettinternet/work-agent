@@ -237,7 +237,7 @@ async function runLinuxSystemInfo(
       ).join("\n");
     }
     case "service_health":
-      return "SlackDeskBot is running inside a Linux container. Use /readyz and the container runtime for readiness and restart status.";
+      return "Work Agent is running inside a Linux container. Use /readyz and the container runtime for readiness and restart status.";
     case "system_pressure": {
       const [memory, volume] = await Promise.all([
         runLinuxSystemInfo({ action: "memory_summary" }, workspace, signal, execute),
@@ -419,7 +419,7 @@ export async function runSystemInfo(
     case "service_health": {
       const hum = Bun.which("hum");
       if (!hum) {
-        return "SlackDeskBot process is running, but Hum status is unavailable; readiness and restart count are unknown.";
+        return "Work Agent process is running, but Hum status is unavailable; readiness and restart count are unknown.";
       }
       const runtimeDirectory = join(tmpdir(), `hum-${process.getuid?.() ?? 0}`);
       const serviceProject = realpathSync(process.cwd());

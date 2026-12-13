@@ -1,11 +1,11 @@
 {
-  "name": "slack-desk-bot",
+  "name": "work-agent",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "bin": {
-    "slack-desk": "src/local-cli.ts",
-    "slack-desk-mcp": "src/mcp-server.ts"
+    "work-agent": "src/local-cli.ts",
+    "work-agent-mcp": "src/mcp-server.ts"
   },
   "scripts": {
     "check": "tsc --noEmit",

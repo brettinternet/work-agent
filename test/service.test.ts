@@ -39,7 +39,7 @@ describe("launchd service manager", () => {
     };
 
     const result = await gracefulRestart({
-      serviceTarget: "gui/501/com.slackdeskbot.agent",
+      serviceTarget: "gui/501/com.workagent.agent",
       domain: "gui/501",
       plist: "/tmp/test.plist",
       plistExists: true,
@@ -50,8 +50,8 @@ describe("launchd service manager", () => {
     });
 
     expect(result).toEqual({ ok: true, oldPid: 100, newPid: 200, forced: false });
-    expect(calls).toContainEqual(["kill", "SIGTERM", "gui/501/com.slackdeskbot.agent"]);
-    expect(calls).not.toContainEqual(["kickstart", "-k", "gui/501/com.slackdeskbot.agent"]);
+    expect(calls).toContainEqual(["kill", "SIGTERM", "gui/501/com.workagent.agent"]);
+    expect(calls).not.toContainEqual(["kickstart", "-k", "gui/501/com.workagent.agent"]);
   });
 
   test("falls back to kickstart -k when drain times out", async () => {
@@ -73,7 +73,7 @@ describe("launchd service manager", () => {
     };
 
     const result = await gracefulRestart({
-      serviceTarget: "gui/501/com.slackdeskbot.agent",
+      serviceTarget: "gui/501/com.workagent.agent",
       domain: "gui/501",
       plist: "/tmp/test.plist",
       plistExists: true,
@@ -88,6 +88,6 @@ describe("launchd service manager", () => {
     });
 
     expect(result).toEqual({ ok: true, oldPid: 100, newPid: 300, forced: true });
-    expect(calls).toContainEqual(["kickstart", "-k", "gui/501/com.slackdeskbot.agent"]);
+    expect(calls).toContainEqual(["kickstart", "-k", "gui/501/com.workagent.agent"]);
   });
 });

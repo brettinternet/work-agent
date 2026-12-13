@@ -93,7 +93,7 @@ function temporaryBackend(
   instructions?: string,
   inputs?: string[],
 ) {
-  const home = mkdtempSync(join(tmpdir(), "slack-desk-codex-home-"));
+  const home = mkdtempSync(join(tmpdir(), "work-agent-codex-home-"));
   const backend = new CodexBackend(process.cwd(), {
     executable: "/usr/bin/true",
     home,
@@ -249,7 +249,7 @@ describe("Codex sessions", () => {
   });
 
   test("dispose terminates both the active child and its spawned descendants", async () => {
-    const home = mkdtempSync(join(tmpdir(), "slack-desk-codex-tree-"));
+    const home = mkdtempSync(join(tmpdir(), "work-agent-codex-tree-"));
     const pidFile = join(home, "descendant.pid");
     let descendantPid: number | undefined;
     const backend = new CodexBackend(process.cwd(), {
@@ -358,7 +358,7 @@ describe("Codex output", () => {
 
   test("stores profile and conversation store outside home and regenerates profile before each run", async () => {
     const calls: string[][] = [];
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-codex-policy-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-codex-policy-"));
     const home = join(root, "home");
     const serviceDir = backendServiceDir(home);
     const backend = new CodexBackend(process.cwd(), {
@@ -385,7 +385,7 @@ describe("Codex output", () => {
   });
 
   test("starts with an empty mapping when the store is corrupt", async () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-codex-corrupt-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-codex-corrupt-"));
     const home = join(root, "home");
     const serviceDir = backendServiceDir(home);
     mkdirSync(serviceDir, { recursive: true });

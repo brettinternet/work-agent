@@ -51,7 +51,7 @@ export interface SandboxedCliBackendSpec<TStored extends { lastActiveAt: number 
 
 export function defaultCliBackendHome(component: string, workspace: string): string {
   const key = createHash("sha256").update(workspace).digest("hex").slice(0, 16);
-  return join(homedir(), "Library", "Application Support", "SlackDeskBot", component, key);
+  return join(homedir(), "Library", "Application Support", "work-agent", component, key);
 }
 
 export function findCliExecutable(command: string, cliLabel: string, configured?: string): string {

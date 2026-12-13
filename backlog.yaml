@@ -1,7 +1,7 @@
 version: 1
 project:
-  id: github.com/brettinternet/slack-desk-bot
-  name: slack-desk-agent
+  id: github.com/brettinternet/work-agent
+  name: work-agent
 sources:
   - id: tasks
     type: native

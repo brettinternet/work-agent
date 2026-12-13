@@ -7,15 +7,15 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { installMcpLauncher } from "../scripts/install-mcp-launcher.ts";
 
 test("installs a stable stdio launcher and refuses to overwrite unmanaged files", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "slack-desk-mcp-launcher-"));
-  const launcherPath = join(directory, "bin", "slack-desk-mcp");
+  const directory = await mkdtemp(join(tmpdir(), "work-agent-mcp-launcher-"));
+  const launcherPath = join(directory, "bin", "work-agent-mcp");
   const mise = Bun.which("mise");
   expect(mise).toBeTruthy();
   try {
     const options = { repository: process.cwd(), mise: mise!, launcherPath };
     expect(await installMcpLauncher(options)).toBe(launcherPath);
     const script = await readFile(launcherPath, "utf8");
-    expect(script).toContain("# Managed by SlackDeskBot task mcp:install");
+    expect(script).toContain("# Managed by Work Agent task mcp:install");
     expect((await lstat(launcherPath)).mode & 0o111).not.toBe(0);
     expect(await installMcpLauncher(options)).toBe(launcherPath);
     expect(await readFile(launcherPath, "utf8")).toBe(script);

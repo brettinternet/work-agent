@@ -30,7 +30,7 @@ export class LocalClient {
   private constructor(private readonly socket: Socket) {
     socket.setEncoding("utf8");
     socket.on("data", (chunk) => this.receive(String(chunk)));
-    socket.on("close", () => this.failPending(new Error("SlackDeskBot disconnected")));
+    socket.on("close", () => this.failPending(new Error("Work Agent disconnected")));
     socket.on("error", (error) => this.failPending(error));
   }
 
@@ -39,7 +39,7 @@ export class LocalClient {
       const socket = createConnection(socketPath);
       if (timeoutMs) {
         socket.setTimeout(timeoutMs, () =>
-          socket.destroy(new Error(`SlackDeskBot did not respond in ${formatTimeout(timeoutMs)}`)),
+          socket.destroy(new Error(`Work Agent did not respond in ${formatTimeout(timeoutMs)}`)),
         );
       }
       socket.once("connect", () => {
@@ -82,7 +82,7 @@ export class LocalClient {
         if (!isLocalServerMessage(value)) throw new Error("unrecognized message");
         message = value;
       } catch {
-        console.error("Ignoring an unrecognized message from SlackDeskBot");
+        console.error("Ignoring an unrecognized message from Work Agent");
         continue;
       }
       if (message.type === "event") {

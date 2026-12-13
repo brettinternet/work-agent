@@ -15,7 +15,7 @@ mise.*.local.toml
 /.worktrees/
 
 # Agent-local configuration
-/.slack-desk-bot/
+/.work-agent/
 .claude/settings.local.json
 .opencode/
 AGENTS.local.md

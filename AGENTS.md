@@ -4,12 +4,17 @@
 
 ## Tooling
 
-- Install the project toolchain and hooks with `task init`.
-- Use project `task` targets instead of reconstructing commands.
-- Use `mise exec <tool> -- <command>` when a project-managed tool is not already on `PATH`.
-- Use the smallest verification loop that covers the change.
-- Before committing, stage intended files and run `task check:staged`.
-- Run `task check` for cross-project changes, before a release, or when explicitly requested.
+- Install pinned tools, dependencies, and Git hooks with `task init`.
+- Use project `task` targets instead of reconstructing commands. Invoke managed tools via `mise exec <tool> -- <command>`.
+- Use the smallest verification loop that covers the change:
+    - Before committing: stage intended files and run `task check:staged`
+    - TypeScript, JSON, or shell scripts: `task check:scripts`
+    - YAML or Markdown docs: `task check:format`
+    - Type checking: `task typecheck`
+    - Configuration documents: `task check:config`
+    - Tests: `task test`
+    - Full local and CI gate: `task ci`
+- Format with `task fix`.
 
 ## Git and GitHub
 

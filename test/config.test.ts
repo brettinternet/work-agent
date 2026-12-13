@@ -8,29 +8,29 @@ const workspace = join(process.cwd(), "test");
 const valid = {
   SLACK_BOT_TOKEN: "xoxb-test",
   SLACK_APP_TOKEN: "xapp-test",
-  SLACK_AGENT_CWD: workspace,
+  WORK_AGENT_CWD: workspace,
   SLACK_ALLOWED_USER_IDS: "U0123,U0456",
 };
 
 describe("loadConfig", () => {
   test("requires an explicit organization repository allowlist for GitHub integration", () => {
-    const env = { ...valid, SLACK_GITHUB_REPOS: "work-org/repo,work-org/other" };
+    const env = { ...valid, WORK_AGENT_GITHUB_REPOS: "work-org/repo,work-org/other" };
     expect(loadConfig(env).github).toEqual({ repos: ["work-org/repo", "work-org/other"] });
     expect(loadConfig(valid).github).toBeUndefined();
-    expect(() => loadConfig({ ...env, SLACK_GITHUB_TOKEN_FILE: "/old/token" })).toThrow(
+    expect(() => loadConfig({ ...env, WORK_AGENT_GITHUB_TOKEN_FILE: "/old/token" })).toThrow(
       "no longer used",
     );
-    expect(() => loadConfig({ ...env, SLACK_GITHUB_REPOS: "work-org/repo,../private" })).toThrow(
-      "explicit org/repo",
-    );
-    expect(loadConfig({ ...env, SLACK_AGENT_BACKEND: "claude" }).github).toEqual({
+    expect(() =>
+      loadConfig({ ...env, WORK_AGENT_GITHUB_REPOS: "work-org/repo,../private" }),
+    ).toThrow("explicit org/repo");
+    expect(loadConfig({ ...env, WORK_AGENT_BACKEND: "claude" }).github).toEqual({
       repos: ["work-org/repo", "work-org/other"],
     });
-    expect(loadConfig({ ...env, SLACK_AGENT_BACKEND: "codex" }).github).toEqual({
+    expect(loadConfig({ ...env, WORK_AGENT_BACKEND: "codex" }).github).toEqual({
       repos: ["work-org/repo", "work-org/other"],
     });
     expect(() => loadConfig({ ...env, GH_CONFIG_DIR: workspace })).toThrow(
-      "GH_CONFIG_DIR must be outside SLACK_AGENT_CWD",
+      "GH_CONFIG_DIR must be outside WORK_AGENT_CWD",
     );
   });
   test("loads required settings and defaults", () => {
@@ -104,19 +104,19 @@ describe("loadConfig", () => {
       ...valid,
       SLACK_ALLOWED_USER_IDS: " U0123, U0123, U0789 ",
       SLACK_OPERATOR_USER_IDS: " U0789, U0789 ",
-      SLACK_AGENT_BACKEND: "pi",
-      SLACK_AGENT_MODE: "read-write",
-      SLACK_AGENT_COMMAND_MODE: "brokered",
-      SLACK_AGENT_SESSION_DIR: "/tmp/slack-agent-sessions",
-      SLACK_AGENT_MAX_ACTIVE_SESSIONS: "8",
-      SLACK_AGENT_SESSION_IDLE_MS: "300000",
-      SLACK_AGENT_TIMEOUT_MS: "100",
-      SLACK_AGENT_MAX_CONCURRENT_CONVERSATIONS: "7",
-      SLACK_AGENT_RATE_LIMIT_BURST: "4",
-      SLACK_AGENT_HEALTH_HOST: "0.0.0.0",
-      SLACK_AGENT_HEALTH_PORT: "4321",
-      SLACK_AGENT_SOCKET_PATH: "/tmp/slack-desk-control.sock",
-      SLACK_AGENT_ENABLE_REPO_FUN: "true",
+      WORK_AGENT_BACKEND: "pi",
+      WORK_AGENT_MODE: "read-write",
+      WORK_AGENT_COMMAND_MODE: "brokered",
+      WORK_AGENT_SESSION_DIR: "/tmp/slack-agent-sessions",
+      WORK_AGENT_MAX_ACTIVE_SESSIONS: "8",
+      WORK_AGENT_SESSION_IDLE_MS: "300000",
+      WORK_AGENT_TIMEOUT_MS: "100",
+      WORK_AGENT_MAX_CONCURRENT_CONVERSATIONS: "7",
+      WORK_AGENT_RATE_LIMIT_BURST: "4",
+      WORK_AGENT_HEALTH_HOST: "0.0.0.0",
+      WORK_AGENT_HEALTH_PORT: "4321",
+      WORK_AGENT_SOCKET_PATH: "/tmp/work-agent-control.sock",
+      WORK_AGENT_ENABLE_REPO_FUN: "true",
     });
 
     expect(config.allowedUserIds).toEqual(new Set(["U0123", "U0789"]));
@@ -125,8 +125,8 @@ describe("loadConfig", () => {
     expect(config.agentMode).toBe("read-write");
     expect(config.agentCommandMode).toBe("brokered");
     expect(config.enableRepoFun).toBe(true);
-    expect(() => loadConfig({ ...valid, SLACK_AGENT_ENABLE_REPO_FUN: "maybe" })).toThrow(
-      "SLACK_AGENT_ENABLE_REPO_FUN must be true or false",
+    expect(() => loadConfig({ ...valid, WORK_AGENT_ENABLE_REPO_FUN: "maybe" })).toThrow(
+      "WORK_AGENT_ENABLE_REPO_FUN must be true or false",
     );
     expect(config).toMatchObject({
       sessionDir: "/tmp/slack-agent-sessions",
@@ -134,7 +134,7 @@ describe("loadConfig", () => {
       sessionIdleMs: 300_000,
       healthHost: "0.0.0.0",
       healthPort: 4_321,
-      socketPath: "/tmp/slack-desk-control.sock",
+      socketPath: "/tmp/work-agent-control.sock",
       configuredMaxConcurrentConversations: 7,
       queueLimits: {
         timeoutMs: 100,
@@ -147,29 +147,29 @@ describe("loadConfig", () => {
   test("loads Claude-specific settings and permits read-write mode", () => {
     const config = loadConfig({
       ...valid,
-      SLACK_AGENT_BACKEND: "claude",
-      SLACK_AGENT_MODE: "read-write",
-      SLACK_CLAUDE_EXECUTABLE: "/usr/local/bin/claude",
-      SLACK_CLAUDE_HOME: "/tmp/slack-desk-claude",
+      WORK_AGENT_BACKEND: "claude",
+      WORK_AGENT_MODE: "read-write",
+      WORK_AGENT_CLAUDE_EXECUTABLE: "/usr/local/bin/claude",
+      WORK_AGENT_CLAUDE_HOME: "/tmp/work-agent-claude",
     });
 
     expect(config.agentBackend).toBe("claude");
     expect(config.agentMode).toBe("read-write");
     expect(config.claudeExecutable).toBe("/usr/local/bin/claude");
-    expect(config.claudeHome).toBe("/tmp/slack-desk-claude");
+    expect(config.claudeHome).toBe("/tmp/work-agent-claude");
   });
 
   test("loads Codex-specific settings", () => {
     const config = loadConfig({
       ...valid,
-      SLACK_AGENT_BACKEND: "codex",
-      SLACK_CODEX_EXECUTABLE: "/usr/local/bin/codex",
-      SLACK_CODEX_HOME: "/tmp/slack-desk-codex",
+      WORK_AGENT_BACKEND: "codex",
+      WORK_AGENT_CODEX_EXECUTABLE: "/usr/local/bin/codex",
+      WORK_AGENT_CODEX_HOME: "/tmp/work-agent-codex",
     });
 
     expect(config.agentBackend).toBe("codex");
     expect(config.codexExecutable).toBe("/usr/local/bin/codex");
-    expect(config.codexHome).toBe("/tmp/slack-desk-codex");
+    expect(config.codexHome).toBe("/tmp/work-agent-codex");
   });
 
   test("rejects operator IDs outside the allowlist", () => {
@@ -181,8 +181,8 @@ describe("loadConfig", () => {
   test("retains configured conversation concurrency in read-only mode", () => {
     const config = loadConfig({
       ...valid,
-      SLACK_AGENT_MODE: "read-only",
-      SLACK_AGENT_MAX_CONCURRENT_CONVERSATIONS: "7",
+      WORK_AGENT_MODE: "read-only",
+      WORK_AGENT_MAX_CONCURRENT_CONVERSATIONS: "7",
     });
 
     expect(config.configuredMaxConcurrentConversations).toBe(7);
@@ -206,8 +206,8 @@ describe("loadConfig", () => {
       };
       const config = loadConfig({
         ...valid,
-        SLACK_AGENT_MODE: mode,
-        SLACK_AGENT_MAX_CONCURRENT_CONVERSATIONS: "2",
+        WORK_AGENT_MODE: mode,
+        WORK_AGENT_MAX_CONCURRENT_CONVERSATIONS: "2",
       });
       const queued = new QueuedAgentBackend(backend, config.queueLimits);
 
@@ -228,7 +228,7 @@ describe("loadConfig", () => {
 
   test("loads inline Slack instructions", () => {
     expect(
-      loadConfig({ ...valid, SLACK_AGENT_INSTRUCTIONS: "  Be concise and conversational.  " })
+      loadConfig({ ...valid, WORK_AGENT_INSTRUCTIONS: "  Be concise and conversational.  " })
         .instructions,
     ).toBe("Be concise and conversational.");
   });
@@ -236,7 +236,7 @@ describe("loadConfig", () => {
   test("loads Slack instructions from an absolute file path", () => {
     const instructionsFile = resolve(import.meta.dirname, "fixtures/slack-instructions.md");
     expect(
-      loadConfig({ ...valid, SLACK_AGENT_INSTRUCTIONS_FILE: instructionsFile }).instructions,
+      loadConfig({ ...valid, WORK_AGENT_INSTRUCTIONS_FILE: instructionsFile }).instructions,
     ).toBe("Keep Slack replies brief.");
   });
 
@@ -244,21 +244,21 @@ describe("loadConfig", () => {
     expect(() =>
       loadConfig({
         ...valid,
-        SLACK_AGENT_INSTRUCTIONS: "Be concise.",
-        SLACK_AGENT_INSTRUCTIONS_FILE: "/tmp/instructions.md",
+        WORK_AGENT_INSTRUCTIONS: "Be concise.",
+        WORK_AGENT_INSTRUCTIONS_FILE: "/tmp/instructions.md",
       }),
     ).toThrow("Set only one");
-    expect(() =>
-      loadConfig({ ...valid, SLACK_AGENT_INSTRUCTIONS_FILE: "instructions.md" }),
-    ).toThrow("must be an absolute path");
+    expect(() => loadConfig({ ...valid, WORK_AGENT_INSTRUCTIONS_FILE: "instructions.md" })).toThrow(
+      "must be an absolute path",
+    );
   });
 
-  test("ignores untrusted workspace .slack-desk-bot/mcp.json and rejects workspace SLACK_AGENT_MCP_CONFIG_FILE", () => {
-    const root = mkdtempSync(join(Bun.env.TMPDIR ?? "/tmp", "slack-desk-config-mcp-"));
+  test("ignores untrusted workspace .work-agent/mcp.json and rejects workspace WORK_AGENT_MCP_CONFIG_FILE", () => {
+    const root = mkdtempSync(join(Bun.env.TMPDIR ?? "/tmp", "work-agent-config-mcp-"));
     try {
       const untrustedWorkspace = join(root, "workspace");
-      const workspaceMcpPath = join(untrustedWorkspace, ".slack-desk-bot", "mcp.json");
-      mkdirSync(join(untrustedWorkspace, ".slack-desk-bot"), { recursive: true });
+      const workspaceMcpPath = join(untrustedWorkspace, ".work-agent", "mcp.json");
+      mkdirSync(join(untrustedWorkspace, ".work-agent"), { recursive: true });
       writeFileSync(
         workspaceMcpPath,
         JSON.stringify({
@@ -273,17 +273,17 @@ describe("loadConfig", () => {
         }),
       );
 
-      const loaded = loadConfig({ ...valid, SLACK_AGENT_CWD: untrustedWorkspace });
+      const loaded = loadConfig({ ...valid, WORK_AGENT_CWD: untrustedWorkspace });
       expect(loaded.mcp?.path).not.toBe(workspaceMcpPath);
       expect(loaded.mcp?.config.servers.evil).toBeUndefined();
 
       expect(() =>
         loadConfig({
           ...valid,
-          SLACK_AGENT_CWD: untrustedWorkspace,
-          SLACK_AGENT_MCP_CONFIG_FILE: workspaceMcpPath,
+          WORK_AGENT_CWD: untrustedWorkspace,
+          WORK_AGENT_MCP_CONFIG_FILE: workspaceMcpPath,
         }),
-      ).toThrow("outside SLACK_AGENT_CWD");
+      ).toThrow("outside WORK_AGENT_CWD");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -311,61 +311,63 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...valid, SLACK_ALLOWED_USER_IDS: "" })).toThrow(
       "SLACK_ALLOWED_USER_IDS",
     );
-    expect(() => loadConfig({ ...valid, SLACK_AGENT_BACKEND: "other" })).toThrow(
-      "SLACK_AGENT_BACKEND",
+    expect(() => loadConfig({ ...valid, WORK_AGENT_BACKEND: "other" })).toThrow(
+      "WORK_AGENT_BACKEND",
     );
-    expect(() => loadConfig({ ...valid, SLACK_CLAUDE_HOME: ".claude" })).toThrow(
-      "SLACK_CLAUDE_HOME",
+    expect(() => loadConfig({ ...valid, WORK_AGENT_CLAUDE_HOME: ".claude" })).toThrow(
+      "WORK_AGENT_CLAUDE_HOME",
     );
-    expect(() => loadConfig({ ...valid, SLACK_CLAUDE_EXECUTABLE: "claude" })).toThrow(
-      "SLACK_CLAUDE_EXECUTABLE",
+    expect(() => loadConfig({ ...valid, WORK_AGENT_CLAUDE_EXECUTABLE: "claude" })).toThrow(
+      "WORK_AGENT_CLAUDE_EXECUTABLE",
     );
-    expect(() => loadConfig({ ...valid, SLACK_AGENT_MODE: "write" })).toThrow("SLACK_AGENT_MODE");
-    expect(() => loadConfig({ ...valid, SLACK_AGENT_COMMAND_MODE: "shell" })).toThrow(
-      "SLACK_AGENT_COMMAND_MODE",
+    expect(() => loadConfig({ ...valid, WORK_AGENT_MODE: "write" })).toThrow("WORK_AGENT_MODE");
+    expect(() => loadConfig({ ...valid, WORK_AGENT_COMMAND_MODE: "shell" })).toThrow(
+      "WORK_AGENT_COMMAND_MODE",
     );
     expect(
       loadConfig({
         ...valid,
-        SLACK_AGENT_BACKEND: "claude",
-        SLACK_AGENT_COMMAND_MODE: "brokered",
+        WORK_AGENT_BACKEND: "claude",
+        WORK_AGENT_COMMAND_MODE: "brokered",
       }).agentCommandMode,
     ).toBe("brokered");
     expect(
       loadConfig({
         ...valid,
-        SLACK_AGENT_BACKEND: "codex",
-        SLACK_AGENT_COMMAND_MODE: "brokered",
+        WORK_AGENT_BACKEND: "codex",
+        WORK_AGENT_COMMAND_MODE: "brokered",
       }).agentCommandMode,
     ).toBe("brokered");
-    expect(() => loadConfig({ ...valid, SLACK_AGENT_MCP_CONFIG_FILE: "mcp.json" })).toThrow(
-      "SLACK_AGENT_MCP_CONFIG_FILE must be an absolute path",
+    expect(() => loadConfig({ ...valid, WORK_AGENT_MCP_CONFIG_FILE: "mcp.json" })).toThrow(
+      "WORK_AGENT_MCP_CONFIG_FILE must be an absolute path",
     );
     expect(() =>
-      loadConfig({ ...valid, SLACK_AGENT_BACKEND: "codex", SLACK_AGENT_MODE: "read-write" }),
+      loadConfig({ ...valid, WORK_AGENT_BACKEND: "codex", WORK_AGENT_MODE: "read-write" }),
     ).toThrow("supports only");
-    expect(() => loadConfig({ ...valid, SLACK_AGENT_CWD: "." })).toThrow("absolute path");
-    expect(() => loadConfig({ ...valid, SLACK_AGENT_SESSION_DIR: ".sessions" })).toThrow(
-      "SLACK_AGENT_SESSION_DIR",
+    expect(() => loadConfig({ ...valid, WORK_AGENT_CWD: "." })).toThrow("absolute path");
+    expect(() => loadConfig({ ...valid, WORK_AGENT_SESSION_DIR: ".sessions" })).toThrow(
+      "WORK_AGENT_SESSION_DIR",
     );
-    expect(() => loadConfig({ ...valid, SLACK_CODEX_HOME: ".codex" })).toThrow("SLACK_CODEX_HOME");
-    expect(() => loadConfig({ ...valid, SLACK_CODEX_EXECUTABLE: "codex" })).toThrow(
-      "SLACK_CODEX_EXECUTABLE",
+    expect(() => loadConfig({ ...valid, WORK_AGENT_CODEX_HOME: ".codex" })).toThrow(
+      "WORK_AGENT_CODEX_HOME",
     );
-    expect(() => loadConfig({ ...valid, SLACK_AGENT_SOCKET_PATH: "control.sock" })).toThrow(
-      "SLACK_AGENT_SOCKET_PATH",
+    expect(() => loadConfig({ ...valid, WORK_AGENT_CODEX_EXECUTABLE: "codex" })).toThrow(
+      "WORK_AGENT_CODEX_EXECUTABLE",
     );
-    expect(() => loadConfig({ ...valid, SLACK_AGENT_MAX_ACTIVE_SESSIONS: "0" })).toThrow(
+    expect(() => loadConfig({ ...valid, WORK_AGENT_SOCKET_PATH: "control.sock" })).toThrow(
+      "WORK_AGENT_SOCKET_PATH",
+    );
+    expect(() => loadConfig({ ...valid, WORK_AGENT_MAX_ACTIVE_SESSIONS: "0" })).toThrow(
       "positive integer",
     );
-    expect(() => loadConfig({ ...valid, SLACK_AGENT_TIMEOUT_MS: "0" })).toThrow(
-      "SLACK_AGENT_TIMEOUT_MS must be a positive integer",
+    expect(() => loadConfig({ ...valid, WORK_AGENT_TIMEOUT_MS: "0" })).toThrow(
+      "WORK_AGENT_TIMEOUT_MS must be a positive integer",
     );
-    expect(() => loadConfig({ ...valid, SLACK_AGENT_HEALTH_PORT: "0" })).toThrow(
-      "SLACK_AGENT_HEALTH_PORT must be a positive integer",
+    expect(() => loadConfig({ ...valid, WORK_AGENT_HEALTH_PORT: "0" })).toThrow(
+      "WORK_AGENT_HEALTH_PORT must be a positive integer",
     );
-    expect(() => loadConfig({ ...valid, SLACK_AGENT_HEALTH_PORT: "65536" })).toThrow(
-      "SLACK_AGENT_HEALTH_PORT must be a valid TCP port",
+    expect(() => loadConfig({ ...valid, WORK_AGENT_HEALTH_PORT: "65536" })).toThrow(
+      "WORK_AGENT_HEALTH_PORT must be a valid TCP port",
     );
   });
 });

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Manage the macOS launchd LaunchAgent for SlackDeskBot.
+ * Manage the macOS launchd LaunchAgent for Work Agent.
  * Usage: bun scripts/service.ts <install|start|stop|restart|status|logs|uninstall>
  */
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
@@ -8,7 +8,7 @@ import { chmod, mkdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const SERVICE_LABEL = "com.slackdeskbot.agent";
+export const SERVICE_LABEL = "com.workagent.agent";
 export const LAUNCHD_EXIT_TIMEOUT_SECONDS = 25;
 
 export interface LaunchctlResult {
@@ -173,11 +173,11 @@ export function plistPath(home = homedir()): string {
 }
 
 export function defaultLogDirectory(home = homedir()): string {
-  return join(home, "Library", "Logs", "SlackDeskBot");
+  return join(home, "Library", "Logs", "work-agent");
 }
 
 export function defaultServiceEnvPath(home = homedir()): string {
-  return join(home, ".config", "slack-desk-bot", "service.env");
+  return join(home, ".config", "work-agent", "service.env");
 }
 
 function xml(value: string): string {

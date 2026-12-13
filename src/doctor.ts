@@ -84,7 +84,7 @@ interface DoctorDependencies {
 const REQUIRED_SETTINGS = [
   "SLACK_BOT_TOKEN",
   "SLACK_APP_TOKEN",
-  "SLACK_AGENT_CWD",
+  "WORK_AGENT_CWD",
   "SLACK_ALLOWED_USER_IDS",
 ] as const;
 
@@ -172,10 +172,7 @@ export async function workspaceCredentialOverlap(
       ],
     ),
     ["the local control socket directory", dirname(config.socketPath)],
-    [
-      "the service environment file",
-      join(homeDirectory, ".config", "slack-desk-bot", "service.env"),
-    ],
+    ["the service environment file", join(homeDirectory, ".config", "work-agent", "service.env")],
   ];
   for (const [label, path] of protectedPaths) {
     if (await workspaceContains(config.workspace, path)) return label;
@@ -480,7 +477,7 @@ const CODEX_READINESS: CliReadinessSpec = {
   readOnlyOnlyMessage: "Codex currently supports read-only mode only",
   home: (config) => config.codexHome ?? defaultCodexHome(config.workspace),
   executable: (config) => config.codexExecutable,
-  executableEnvVar: "SLACK_CODEX_EXECUTABLE",
+  executableEnvVar: "WORK_AGENT_CODEX_EXECUTABLE",
   env: codexProcessEnvironment,
   helpArgs: ["exec", "--help"],
   supportsSystemPrompt: codexSupportsSystemPrompt,
@@ -506,7 +503,7 @@ const CLAUDE_READINESS: CliReadinessSpec = {
     "Claude Code requires macOS Seatbelt sandboxing; this platform is unsupported",
   home: (config) => config.claudeHome ?? defaultClaudeHome(config.workspace),
   executable: (config) => config.claudeExecutable,
-  executableEnvVar: "SLACK_CLAUDE_EXECUTABLE",
+  executableEnvVar: "WORK_AGENT_CLAUDE_EXECUTABLE",
   env: claudeProcessEnvironment,
   helpArgs: ["--help"],
   supportsSystemPrompt: claudeSupportsSystemPrompt,
@@ -630,15 +627,15 @@ export async function runDoctor(
     diagnostic(
       diagnostics,
       "pass",
-      "SLACK_AGENT_CWD access",
+      "WORK_AGENT_CWD access",
       `Workspace is accessible in ${config.agentMode} mode`,
     );
   } catch {
     diagnostic(
       diagnostics,
       "fail",
-      "SLACK_AGENT_CWD access",
-      `SLACK_AGENT_CWD lacks permissions required for ${config.agentMode} mode`,
+      "WORK_AGENT_CWD access",
+      `WORK_AGENT_CWD lacks permissions required for ${config.agentMode} mode`,
     );
   }
 
@@ -654,7 +651,7 @@ export async function runDoctor(
       overlap ? "fail" : "pass",
       "Workspace credential isolation",
       overlap
-        ? `SLACK_AGENT_CWD contains ${overlap}; choose a workspace that cannot expose service credentials`
+        ? `WORK_AGENT_CWD contains ${overlap}; choose a workspace that cannot expose service credentials`
         : "Workspace does not contain service credential or state paths",
     );
   } catch {
@@ -716,14 +713,14 @@ export async function runDoctor(
           diagnostics,
           runningStatus === "ready" ? "pass" : "warning",
           "Health port",
-          `Health port ${config.healthPort} is in use by a running SlackDeskBot (${runningStatus})`,
+          `Health port ${config.healthPort} is in use by a running Work Agent (${runningStatus})`,
         );
       } else {
         diagnostic(
           diagnostics,
           "fail",
           "Health port",
-          `Health port ${config.healthPort} is unavailable; stop its listener or change SLACK_AGENT_HEALTH_PORT`,
+          `Health port ${config.healthPort} is unavailable; stop its listener or change WORK_AGENT_HEALTH_PORT`,
         );
       }
     }
@@ -749,7 +746,7 @@ export async function runDoctor(
         diagnostics,
         "pass",
         "Local control socket",
-        "Local control socket is in use by a running SlackDeskBot",
+        "Local control socket is in use by a running Work Agent",
       );
     } else {
       diagnostic(

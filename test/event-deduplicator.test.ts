@@ -34,7 +34,7 @@ describe("EventDeduplicator", () => {
   });
 
   test("restores unexpired IDs from persistent state", () => {
-    const directory = mkdtempSync(join(tmpdir(), "slack-desk-deduplicator-"));
+    const directory = mkdtempSync(join(tmpdir(), "work-agent-deduplicator-"));
     const statePath = join(directory, "state.json");
     const now = Date.now();
     try {
@@ -53,7 +53,7 @@ describe("EventDeduplicator", () => {
   });
 
   test("does not restore expired IDs from persistent state", () => {
-    const directory = mkdtempSync(join(tmpdir(), "slack-desk-deduplicator-"));
+    const directory = mkdtempSync(join(tmpdir(), "work-agent-deduplicator-"));
     const statePath = join(directory, "state.json");
     const now = Date.now();
     try {
@@ -68,7 +68,7 @@ describe("EventDeduplicator", () => {
   });
 
   test("quarantines corrupt persisted state and emits an operator_error log", () => {
-    const directory = mkdtempSync(join(tmpdir(), "slack-desk-deduplicator-"));
+    const directory = mkdtempSync(join(tmpdir(), "work-agent-deduplicator-"));
     const statePath = join(directory, "state.json");
     const logs: StructuredLog[] = [];
     try {

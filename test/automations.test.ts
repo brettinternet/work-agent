@@ -13,7 +13,7 @@ import {
 import { linearIssueSource } from "../src/linear-automation-source.ts";
 import type { McpContextProvider } from "../src/mcp-context.ts";
 
-const file = () => join(mkdtempSync(join(tmpdir(), "slack-desk-automations-")), "automations.json");
+const file = () => join(mkdtempSync(join(tmpdir(), "work-agent-automations-")), "automations.json");
 const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
 const input = {
   source: { kind: "linear-issue", id: "ENG-123" },

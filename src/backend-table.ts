@@ -81,7 +81,7 @@ async function checkSharedCapabilities(
 export const BACKENDS: Record<AgentBackendKind, BackendDefinition> = {
   pi: {
     label: "Pi",
-    storageSetting: "SLACK_AGENT_SESSION_DIR",
+    storageSetting: "WORK_AGENT_SESSION_DIR",
     hasConversationStore: true,
     create: (config, options) =>
       new PiBackend(config.workspace, {
@@ -98,7 +98,7 @@ export const BACKENDS: Record<AgentBackendKind, BackendDefinition> = {
   },
   codex: {
     label: "Codex",
-    storageSetting: "SLACK_CODEX_HOME",
+    storageSetting: "WORK_AGENT_CODEX_HOME",
     hasConversationStore: true,
     create: (config, options) =>
       new CodexBackend(config.workspace, {
@@ -115,7 +115,7 @@ export const BACKENDS: Record<AgentBackendKind, BackendDefinition> = {
   },
   claude: {
     label: "Claude",
-    storageSetting: "SLACK_CLAUDE_HOME",
+    storageSetting: "WORK_AGENT_CLAUDE_HOME",
     hasConversationStore: true,
     create: (config, options) =>
       new ClaudeBackend(config.workspace, {

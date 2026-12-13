@@ -15,8 +15,8 @@ import { type McpContextProvider, mcpContextTools } from "./mcp-context.ts";
 import { SCHEDULE_TOOL, slackScheduleTool } from "./schedule-tool.ts";
 import { slackThreadHistoryTool, THREAD_HISTORY_TOOL } from "./thread-history-tool.ts";
 
-export const CAPABILITY_BRIDGE_SERVER_NAME = "slack_desk";
-export const CAPABILITY_BRIDGE_TOKEN_ENV_VAR = "SLACK_DESK_BRIDGE_TOKEN";
+export const CAPABILITY_BRIDGE_SERVER_NAME = "work_agent";
+export const CAPABILITY_BRIDGE_TOKEN_ENV_VAR = "WORK_AGENT_BRIDGE_TOKEN";
 const BRIDGE_PATH = "/mcp";
 const MAX_BRIDGE_REQUEST_BYTES = 1_048_576;
 

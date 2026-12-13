@@ -12,7 +12,7 @@ import {
 } from "./git-slack-identities.ts";
 
 export const IDENTITY_USAGE =
-  "Usage: slack-desk identities scan | list | link <slack-user-id> <git-email> [--global]";
+  "Usage: work-agent identities scan | list | link <slack-user-id> <git-email> [--global]";
 
 function findEnclosingRepositoryRoot(cwd: string): string | undefined {
   let current: string;

@@ -15,7 +15,7 @@ const execFileAsync = promisify(execFile);
 const darwinOnly = test.skipIf(process.platform !== "darwin");
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "slack-desk-seatbelt-"));
+  const root = mkdtempSync(join(tmpdir(), "work-agent-seatbelt-"));
   const workspace = join(root, "workspace");
   const home = join(root, "home");
   mkdirSync(workspace);
@@ -397,7 +397,7 @@ describe("shared Seatbelt boundary", () => {
   darwinOnly(
     "confines brokered git to read-only repository access with no network or credential access",
     async () => {
-      const root = mkdtempSync(join(tmpdir(), "slack-desk-git-seatbelt-"));
+      const root = mkdtempSync(join(tmpdir(), "work-agent-git-seatbelt-"));
       const realRoot = realpathSync(root);
       const repo = join(realRoot, "repo");
       const fakeHome = join(realRoot, "home");
@@ -408,12 +408,9 @@ describe("shared Seatbelt boundary", () => {
 
       mkdirSync(repo, { recursive: true });
       mkdirSync(join(fakeHome, ".pi", "agent"), { recursive: true });
-      mkdirSync(join(fakeHome, ".config", "slack-desk-bot"), { recursive: true });
+      mkdirSync(join(fakeHome, ".config", "work-agent"), { recursive: true });
       writeFileSync(join(fakeHome, ".pi", "agent", "auth.json"), "pi-secret-token");
-      writeFileSync(
-        join(fakeHome, ".config", "slack-desk-bot", "service.env"),
-        "SLACK_BOT_TOKEN=xoxb",
-      );
+      writeFileSync(join(fakeHome, ".config", "work-agent", "service.env"), "SLACK_BOT_TOKEN=xoxb");
       writeFileSync(sibling, "sibling-secret");
 
       execFileSync("/usr/bin/git", ["init", "-q", "-b", "main", repo]);
@@ -451,7 +448,7 @@ describe("shared Seatbelt boundary", () => {
               `${JSON.stringify(GIT)} -C ${repo} status --porcelain=v1 >/dev/null && echo git-status-ok || echo git-status-failed`,
               `cat ${repo}/file.txt`,
               `cat ${fakeHome}/.pi/agent/auth.json 2>/dev/null || echo auth-blocked`,
-              `cat ${fakeHome}/.config/slack-desk-bot/service.env 2>/dev/null || echo service-env-blocked`,
+              `cat ${fakeHome}/.config/work-agent/service.env 2>/dev/null || echo service-env-blocked`,
               `cat ${sibling} 2>/dev/null || echo sibling-blocked`,
               `touch ${repo}/write-attempt 2>/dev/null && echo repo-wrote || echo repo-write-blocked`,
               "touch /tmp/sdb-git-write-attempt 2>/dev/null && echo tmp-wrote || echo tmp-write-blocked",

@@ -20,7 +20,7 @@ import { type TSchema, Type } from "typebox";
 import { z } from "zod";
 
 export function defaultGlobalMcpConfigPath(): string {
-  return join(homedir(), ".config", "slack-desk-bot", "mcp.json");
+  return join(homedir(), ".config", "work-agent", "mcp.json");
 }
 export const MAX_MCP_TOKEN_FILE_BYTES = 8 * 1024;
 const TOOL_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
@@ -230,7 +230,7 @@ function validateTokenFile(workspace: string, path: string, label: string): stri
   const metadata = statSync(path, { throwIfNoEntry: false });
   if (!metadata?.isFile()) throw new Error(`${label} tokenFile is not a file: ${path}`);
   if (isInside(workspace, path))
-    throw new Error(`${label} tokenFile must be outside SLACK_AGENT_CWD`);
+    throw new Error(`${label} tokenFile must be outside WORK_AGENT_CWD`);
   const resolved = realpathSync(path);
   readMcpToken(resolved);
   return resolved;
@@ -256,16 +256,16 @@ export function loadMcpConfig(
   globalPath = defaultGlobalMcpConfigPath(),
 ): { path: string; config: McpConfig } | undefined {
   if (configuredPath && !isAbsolute(configuredPath)) {
-    throw new Error("SLACK_AGENT_MCP_CONFIG_FILE must be an absolute path");
+    throw new Error("WORK_AGENT_MCP_CONFIG_FILE must be an absolute path");
   }
   const path = configuredPath ?? globalPath;
   if (!existsSync(path)) {
-    if (configuredPath) throw new Error(`SLACK_AGENT_MCP_CONFIG_FILE is not a file: ${path}`);
+    if (configuredPath) throw new Error(`WORK_AGENT_MCP_CONFIG_FILE is not a file: ${path}`);
     return undefined;
   }
   if (!statSync(path).isFile()) throw new Error(`MCP configuration is not a file: ${path}`);
   if (isInside(workspace, path)) {
-    throw new Error("MCP configuration must be outside SLACK_AGENT_CWD");
+    throw new Error("MCP configuration must be outside WORK_AGENT_CWD");
   }
 
   let parsed: unknown;
@@ -319,7 +319,7 @@ async function defaultConnect(
   const token = server.tokenFile
     ? await readMcpTokenAsync(server.tokenFile, tokenCache)
     : undefined;
-  const client = new Client({ name: "slack-desk-bot", version: "0.1.0" });
+  const client = new Client({ name: "work-agent", version: "0.1.0" });
   const transport = new StreamableHTTPClientTransport(new URL(server.url), {
     requestInit: {
       redirect: "error",

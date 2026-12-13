@@ -21,8 +21,8 @@ const workspace = join(process.cwd(), "test");
 const valid = {
   SLACK_BOT_TOKEN: "xoxb-test-secret",
   SLACK_APP_TOKEN: "xapp-test-secret",
-  SLACK_AGENT_CWD: workspace,
-  SLACK_AGENT_SESSION_DIR: join(tmpdir(), "slack-desk-doctor-sessions"),
+  WORK_AGENT_CWD: workspace,
+  WORK_AGENT_SESSION_DIR: join(tmpdir(), "work-agent-doctor-sessions"),
   SLACK_ALLOWED_USER_IDS: "U0123",
 };
 
@@ -49,7 +49,7 @@ describe("runDoctor", () => {
     expect(result.diagnostics.map(({ status, check }) => [status, check])).toEqual(
       expect.arrayContaining([
         ["pass", "Configuration"],
-        ["pass", "SLACK_AGENT_CWD access"],
+        ["pass", "WORK_AGENT_CWD access"],
         ["pass", "Session storage"],
         ["pass", "Health port"],
         ["pass", "Local control socket"],
@@ -107,34 +107,34 @@ describe("runDoctor", () => {
   });
 
   test("fails when the workspace exposes a credential or service-state path", async () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-doctor-overlap-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-doctor-overlap-"));
     const workspace = join(root, "workspace");
     const agentDirectory = join(root, "pi", "agent");
     mkdirSync(workspace);
     mkdirSync(agentDirectory, { recursive: true });
     const cases: Array<[string, NodeJS.ProcessEnv]> = [
-      ["the user home directory", { SLACK_AGENT_CWD: homedir() }],
-      ["the Pi agent directory", { SLACK_AGENT_CWD: dirname(agentDirectory) }],
+      ["the user home directory", { WORK_AGENT_CWD: homedir() }],
+      ["the Pi agent directory", { WORK_AGENT_CWD: dirname(agentDirectory) }],
       [
-        "SLACK_AGENT_SESSION_DIR",
-        { SLACK_AGENT_CWD: workspace, SLACK_AGENT_SESSION_DIR: join(workspace, "sessions") },
+        "WORK_AGENT_SESSION_DIR",
+        { WORK_AGENT_CWD: workspace, WORK_AGENT_SESSION_DIR: join(workspace, "sessions") },
       ],
       [
-        "SLACK_CODEX_HOME",
-        { SLACK_AGENT_CWD: workspace, SLACK_CODEX_HOME: join(workspace, "codex") },
+        "WORK_AGENT_CODEX_HOME",
+        { WORK_AGENT_CWD: workspace, WORK_AGENT_CODEX_HOME: join(workspace, "codex") },
       ],
       [
-        "SLACK_CLAUDE_HOME",
-        { SLACK_AGENT_CWD: workspace, SLACK_CLAUDE_HOME: join(workspace, "claude") },
+        "WORK_AGENT_CLAUDE_HOME",
+        { WORK_AGENT_CWD: workspace, WORK_AGENT_CLAUDE_HOME: join(workspace, "claude") },
       ],
       [
         "the local control socket directory",
         {
-          SLACK_AGENT_CWD: workspace,
-          SLACK_AGENT_SOCKET_PATH: join(workspace, "run", "control.sock"),
+          WORK_AGENT_CWD: workspace,
+          WORK_AGENT_SOCKET_PATH: join(workspace, "run", "control.sock"),
         },
       ],
-      ["the service environment file", { SLACK_AGENT_CWD: join(homedir(), ".config") }],
+      ["the service environment file", { WORK_AGENT_CWD: join(homedir(), ".config") }],
     ];
 
     try {
@@ -156,7 +156,7 @@ describe("runDoctor", () => {
   });
 
   test("fails when a credential directory itself is the workspace", async () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-doctor-credential-root-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-doctor-credential-root-"));
     const fakeHome = join(root, "home");
     const credentialDirectories = [
       ["the Codex credential directory", join(fakeHome, ".codex")],
@@ -169,7 +169,7 @@ describe("runDoctor", () => {
     try {
       for (const [label, workspace] of credentialDirectories) {
         const result = await runDoctor(
-          { ...valid, SLACK_AGENT_CWD: workspace },
+          { ...valid, WORK_AGENT_CWD: workspace },
           { ...dependencies(), homeDirectory: fakeHome, agentDirectory: join(root, "agent") },
         );
         expect(result.ok, label).toBe(false);
@@ -185,14 +185,14 @@ describe("runDoctor", () => {
   });
 
   test("checks default ~/.config/gh overlap when GitHub integration is enabled", async () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-doctor-gh-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-doctor-gh-"));
     const fakeHome = join(root, "home");
     const ghDir = join(fakeHome, ".config", "gh");
     mkdirSync(ghDir, { recursive: true });
 
     try {
       const enabled = await runDoctor(
-        { ...valid, SLACK_AGENT_CWD: ghDir, SLACK_GITHUB_REPOS: "work-org/repo" },
+        { ...valid, WORK_AGENT_CWD: ghDir, WORK_AGENT_GITHUB_REPOS: "work-org/repo" },
         {
           ...dependencies(),
           homeDirectory: fakeHome,
@@ -208,7 +208,7 @@ describe("runDoctor", () => {
       });
 
       const disabled = await runDoctor(
-        { ...valid, SLACK_AGENT_CWD: ghDir },
+        { ...valid, WORK_AGENT_CWD: ghDir },
         { ...dependencies(), homeDirectory: fakeHome, agentDirectory: join(root, "agent") },
       );
       expect(disabled.ok).toBe(true);
@@ -223,7 +223,7 @@ describe("runDoctor", () => {
     checks.runningHealthStatus.mockImplementation(async () => "ready");
 
     const result = await runDoctor(
-      { ...valid, SLACK_AGENT_HEALTH_HOST: "0.0.0.0", SLACK_AGENT_HEALTH_PORT: "4321" },
+      { ...valid, WORK_AGENT_HEALTH_HOST: "0.0.0.0", WORK_AGENT_HEALTH_PORT: "4321" },
       checks,
     );
 
@@ -259,14 +259,14 @@ describe("runDoctor", () => {
 
     for (const backend of ["codex", "claude"] as const) {
       calls.length = 0;
-      const home = join(tmpdir(), `slack-desk-doctor-env-${backend}`);
+      const home = join(tmpdir(), `work-agent-doctor-env-${backend}`);
       const config = loadConfig({
         ...valid,
-        SLACK_AGENT_BACKEND: backend,
-        SLACK_CODEX_HOME: home,
-        SLACK_CLAUDE_HOME: home,
-        SLACK_CODEX_EXECUTABLE: "/usr/bin/true",
-        SLACK_CLAUDE_EXECUTABLE: "/usr/bin/true",
+        WORK_AGENT_BACKEND: backend,
+        WORK_AGENT_CODEX_HOME: home,
+        WORK_AGENT_CLAUDE_HOME: home,
+        WORK_AGENT_CODEX_EXECUTABLE: "/usr/bin/true",
+        WORK_AGENT_CLAUDE_EXECUTABLE: "/usr/bin/true",
       });
       if (backend === "codex") {
         await checkCodexReadiness(config, {
@@ -290,15 +290,15 @@ describe("runDoctor", () => {
   test("reports prompt-prefix fallback when a CLI lacks system prompt support", async () => {
     const executeFile = mock(async () => ({ stdout: "", stderr: "" }));
     for (const backend of ["codex", "claude"] as const) {
-      const home = join(tmpdir(), `slack-desk-doctor-instructions-${backend}`);
+      const home = join(tmpdir(), `work-agent-doctor-instructions-${backend}`);
       const config = loadConfig({
         ...valid,
-        SLACK_AGENT_BACKEND: backend,
-        SLACK_AGENT_INSTRUCTIONS: "Be concise.",
-        SLACK_CODEX_HOME: home,
-        SLACK_CLAUDE_HOME: home,
-        SLACK_CODEX_EXECUTABLE: "/usr/bin/true",
-        SLACK_CLAUDE_EXECUTABLE: "/usr/bin/true",
+        WORK_AGENT_BACKEND: backend,
+        WORK_AGENT_INSTRUCTIONS: "Be concise.",
+        WORK_AGENT_CODEX_HOME: home,
+        WORK_AGENT_CLAUDE_HOME: home,
+        WORK_AGENT_CODEX_EXECUTABLE: "/usr/bin/true",
+        WORK_AGENT_CLAUDE_EXECUTABLE: "/usr/bin/true",
       });
       const message =
         backend === "codex"
@@ -319,9 +319,9 @@ describe("runDoctor", () => {
     const result = await runDoctor(
       {
         ...valid,
-        SLACK_AGENT_BACKEND: "codex",
-        SLACK_CODEX_HOME: join(tmpdir(), "slack-desk-doctor-codex"),
-        SLACK_CODEX_EXECUTABLE: "/usr/bin/true",
+        WORK_AGENT_BACKEND: "codex",
+        WORK_AGENT_CODEX_HOME: join(tmpdir(), "work-agent-doctor-codex"),
+        WORK_AGENT_CODEX_EXECUTABLE: "/usr/bin/true",
       },
       checks,
     );
@@ -341,9 +341,9 @@ describe("runDoctor", () => {
     const result = await runDoctor(
       {
         ...valid,
-        SLACK_AGENT_BACKEND: "claude",
-        SLACK_CLAUDE_HOME: join(tmpdir(), "slack-desk-doctor-claude"),
-        SLACK_CLAUDE_EXECUTABLE: "/usr/bin/true",
+        WORK_AGENT_BACKEND: "claude",
+        WORK_AGENT_CLAUDE_HOME: join(tmpdir(), "work-agent-doctor-claude"),
+        WORK_AGENT_CLAUDE_EXECUTABLE: "/usr/bin/true",
       },
       checks,
     );
@@ -362,26 +362,26 @@ describe("runDoctor", () => {
   test("names the backend's own storage setting when session storage fails", async () => {
     // A regular file blocks directory creation, so every backend's storage
     // check fails and must name its own setting.
-    const blocked = join(mkdtempSync(join(tmpdir(), "slack-desk-doctor-blocked-")), "file");
+    const blocked = join(mkdtempSync(join(tmpdir(), "work-agent-doctor-blocked-")), "file");
     writeFileSync(blocked, "");
     const unwritable = join(blocked, "sessions");
     for (const [environment, setting] of [
-      [{ SLACK_AGENT_SESSION_DIR: unwritable }, "SLACK_AGENT_SESSION_DIR"],
+      [{ WORK_AGENT_SESSION_DIR: unwritable }, "WORK_AGENT_SESSION_DIR"],
       [
         {
-          SLACK_AGENT_BACKEND: "codex",
-          SLACK_CODEX_HOME: unwritable,
-          SLACK_CODEX_EXECUTABLE: "/usr/bin/true",
+          WORK_AGENT_BACKEND: "codex",
+          WORK_AGENT_CODEX_HOME: unwritable,
+          WORK_AGENT_CODEX_EXECUTABLE: "/usr/bin/true",
         },
-        "SLACK_CODEX_HOME",
+        "WORK_AGENT_CODEX_HOME",
       ],
       [
         {
-          SLACK_AGENT_BACKEND: "claude",
-          SLACK_CLAUDE_HOME: unwritable,
-          SLACK_CLAUDE_EXECUTABLE: "/usr/bin/true",
+          WORK_AGENT_BACKEND: "claude",
+          WORK_AGENT_CLAUDE_HOME: unwritable,
+          WORK_AGENT_CLAUDE_EXECUTABLE: "/usr/bin/true",
         },
-        "SLACK_CLAUDE_HOME",
+        "WORK_AGENT_CLAUDE_HOME",
       ],
     ] as Array<[Record<string, string>, string]>) {
       const result = await runDoctor({ ...valid, ...environment }, dependencies());
@@ -391,7 +391,7 @@ describe("runDoctor", () => {
   });
 
   test("fails when a CLI backend conversation store is unreadable", async () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-doctor-store-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-doctor-store-"));
     const home = join(root, "home");
     const serviceDir = backendServiceDir(home);
     mkdirSync(home, { recursive: true });
@@ -401,9 +401,9 @@ describe("runDoctor", () => {
       const result = await runDoctor(
         {
           ...valid,
-          SLACK_AGENT_BACKEND: "codex",
-          SLACK_CODEX_HOME: home,
-          SLACK_CODEX_EXECUTABLE: "/usr/bin/true",
+          WORK_AGENT_BACKEND: "codex",
+          WORK_AGENT_CODEX_HOME: home,
+          WORK_AGENT_CODEX_EXECUTABLE: "/usr/bin/true",
         },
         dependencies(),
       );
@@ -446,7 +446,7 @@ describe("runDoctor", () => {
         ...valid,
         SLACK_BOT_TOKEN: "bot-super-secret",
         SLACK_APP_TOKEN: "app-super-secret",
-        SLACK_AGENT_CWD: ".",
+        WORK_AGENT_CWD: ".",
       },
       checks,
     );
@@ -480,7 +480,7 @@ describe("runDoctor", () => {
     expect(JSON.stringify(result)).not.toContain("xoxb-test-secret");
   });
 
-  test("passes when health port and local control socket belong to a running SlackDeskBot", async () => {
+  test("passes when health port and local control socket belong to a running Work Agent", async () => {
     const checks = dependencies();
     checks.portAvailable.mockImplementation(async () => false);
     checks.runningHealthStatus.mockImplementation(async () => "ready");
@@ -493,16 +493,16 @@ describe("runDoctor", () => {
     expect(result.diagnostics).toContainEqual({
       status: "pass",
       check: "Health port",
-      message: "Health port 3210 is in use by a running SlackDeskBot (ready)",
+      message: "Health port 3210 is in use by a running Work Agent (ready)",
     });
     expect(result.diagnostics).toContainEqual({
       status: "pass",
       check: "Local control socket",
-      message: "Local control socket is in use by a running SlackDeskBot",
+      message: "Local control socket is in use by a running Work Agent",
     });
   });
 
-  test("warns when a running SlackDeskBot health server is not ready", async () => {
+  test("warns when a running Work Agent health server is not ready", async () => {
     const checks = dependencies();
     checks.portAvailable.mockImplementation(async () => false);
     checks.runningHealthStatus.mockImplementation(async () => "degraded");
@@ -513,7 +513,7 @@ describe("runDoctor", () => {
     expect(result.diagnostics).toContainEqual({
       status: "warning",
       check: "Health port",
-      message: "Health port 3210 is in use by a running SlackDeskBot (degraded)",
+      message: "Health port 3210 is in use by a running Work Agent (degraded)",
     });
   });
 
@@ -538,7 +538,7 @@ describe("runDoctor", () => {
   });
 
   test("probes live local control sockets and rejects non-protocol listeners or regular files", async () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-doctor-sock-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-doctor-sock-"));
     const protocolSocket = join(root, "protocol.sock");
     const otherSocket = join(root, "other.sock");
     const regularFile = join(root, "file.sock");
@@ -607,15 +607,15 @@ describe("runDoctor", () => {
     for (const backend of ["claude", "codex"] as const) {
       const checks = dependencies();
       const githubReady = mock(async () => "gh authenticated");
-      const home = join(tmpdir(), `slack-desk-doctor-bridge-${backend}`);
+      const home = join(tmpdir(), `work-agent-doctor-bridge-${backend}`);
       const result = await runDoctor(
         {
           ...valid,
-          SLACK_AGENT_BACKEND: backend,
-          SLACK_AGENT_COMMAND_MODE: "brokered",
-          SLACK_GITHUB_REPOS: "work-org/repo",
-          SLACK_CLAUDE_HOME: home,
-          SLACK_CODEX_HOME: home,
+          WORK_AGENT_BACKEND: backend,
+          WORK_AGENT_COMMAND_MODE: "brokered",
+          WORK_AGENT_GITHUB_REPOS: "work-org/repo",
+          WORK_AGENT_CLAUDE_HOME: home,
+          WORK_AGENT_CODEX_HOME: home,
         },
         { ...checks, githubReady },
       );
@@ -631,12 +631,12 @@ describe("runDoctor", () => {
 
       const oldCliConfig = loadConfig({
         ...valid,
-        SLACK_AGENT_BACKEND: backend,
-        SLACK_AGENT_COMMAND_MODE: "brokered",
-        SLACK_CLAUDE_HOME: home,
-        SLACK_CODEX_HOME: home,
-        SLACK_CLAUDE_EXECUTABLE: "/usr/bin/true",
-        SLACK_CODEX_EXECUTABLE: "/usr/bin/true",
+        WORK_AGENT_BACKEND: backend,
+        WORK_AGENT_COMMAND_MODE: "brokered",
+        WORK_AGENT_CLAUDE_HOME: home,
+        WORK_AGENT_CODEX_HOME: home,
+        WORK_AGENT_CLAUDE_EXECUTABLE: "/usr/bin/true",
+        WORK_AGENT_CODEX_EXECUTABLE: "/usr/bin/true",
       });
       const executeFile = mock(async () => ({ stdout: "", stderr: "" }));
       if (backend === "claude") {

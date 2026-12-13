@@ -10,7 +10,7 @@ import {
   TERMINAL_SCHEDULE_RETENTION_MS,
 } from "../src/schedules.ts";
 
-const path = () => join(mkdtempSync(join(tmpdir(), "slack-desk-schedules-")), "schedules.json");
+const path = () => join(mkdtempSync(join(tmpdir(), "work-agent-schedules-")), "schedules.json");
 const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 describe("scheduled DMs", () => {

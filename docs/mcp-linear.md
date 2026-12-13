@@ -1,13 +1,13 @@
 # Linear MCP setup
 
 1. In Linear, go to **Settings → Account → Security & Access** and create a Personal API key with **Read** permission only, limited to the teams you need.
-2. Save the raw key outside `SLACK_AGENT_CWD`:
+2. Save the raw key outside `WORK_AGENT_CWD`:
 
     ```sh
     chmod 600 /abs/outside/workspace/linear-token
     ```
 
-3. Write `mcp.json` outside `SLACK_AGENT_CWD` to `SLACK_AGENT_MCP_CONFIG_FILE` or `~/.config/slack-desk-bot/mcp.json`:
+3. Write `mcp.json` outside `WORK_AGENT_CWD` to `WORK_AGENT_MCP_CONFIG_FILE` or `~/.config/work-agent/mcp.json`:
 
     ```json
     {

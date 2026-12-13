@@ -18,7 +18,7 @@ import type { LocalClient } from "../src/local-client.ts";
 import { LocalControlServer } from "../src/local-control.ts";
 import { isLocalServerMessage, LOCAL_PROTOCOL_VERSION } from "../src/local-protocol.ts";
 
-describe("slack-desk argument parsing", () => {
+describe("work-agent argument parsing", () => {
   test("accepts both --socket forms across all subcommands and rejects unusable invocations", () => {
     expect(parseArguments([])).toEqual({ command: "help", socketPath: undefined });
     expect(parseArguments(["sessions"])).toEqual({
@@ -145,7 +145,7 @@ describe("slack-desk argument parsing", () => {
   });
 });
 
-describe("slack-desk help", () => {
+describe("work-agent help", () => {
   const run = (...args: string[]) =>
     spawnSync(process.execPath, [join(import.meta.dir, "../src/local-cli.ts"), ...args], {
       encoding: "utf8",
@@ -162,7 +162,7 @@ describe("slack-desk help", () => {
       const result = run(...args);
       expect(result.status).toBe(0);
       expect(result.stderr).toBe("");
-      expect(result.stdout).toContain("Usage: slack-desk");
+      expect(result.stdout).toContain("Usage: work-agent");
       expect(result.stdout).toContain("channel leave <channel-id>");
       expect(result.stdout).toContain("Schedules\n");
       expect(result.stdout).toContain("--weekly");
@@ -176,7 +176,7 @@ describe("slack-desk help", () => {
     const result = run("bogus");
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("Invalid arguments. Usage: slack-desk --help");
+    expect(result.stderr).toContain("Invalid arguments. Usage: work-agent --help");
   });
 
   test("rejects invalid channel IDs before connecting", () => {
@@ -186,10 +186,10 @@ describe("slack-desk help", () => {
   });
 
   test("does not interpret DM message text as a help flag", () => {
-    const result = run("--socket", "/missing-slack-desk-help-test.sock", "dm", "U0BOB", "--help");
+    const result = run("--socket", "/missing-work-agent-help-test.sock", "dm", "U0BOB", "--help");
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("Cannot connect to SlackDeskBot");
+    expect(result.stderr).toContain("Cannot connect to Work Agent");
   });
 });
 
@@ -556,7 +556,7 @@ describe("schedule CLI parsing", () => {
 
 describe("automation CLI end-to-end", () => {
   test("lists, pauses, resumes, and cancels automations through control.sock", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "slack-desk-auto-cli-"));
+    const directory = await mkdtemp(join(tmpdir(), "work-agent-auto-cli-"));
     const socketPath = join(directory, "control.sock");
     const automations = new AutomationService(
       join(directory, "automations.json"),
@@ -622,7 +622,7 @@ describe("automation CLI end-to-end", () => {
   });
 });
 
-describe("slack-desk output formatting", () => {
+describe("work-agent output formatting", () => {
   test("prints full conversation IDs and attributed lifecycle prompts", () => {
     const conversationId = "C0123456789:1726000000.000100-extra-long-conversation-id";
     expect(

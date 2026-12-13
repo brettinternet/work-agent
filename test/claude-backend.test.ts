@@ -97,7 +97,7 @@ function backend(
   instructions?: string,
   inputs?: string[],
 ) {
-  const root = mkdtempSync(join(tmpdir(), "slack-desk-claude-"));
+  const root = mkdtempSync(join(tmpdir(), "work-agent-claude-"));
   const workspace = join(root, "workspace");
   const home = join(root, "home");
   mkdirSync(workspace);
@@ -168,7 +168,7 @@ describe("Claude input and policy", () => {
   });
 
   test("grants Claude's fixed runtime directories write access without widening the workspace", () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-claude-profile-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-claude-profile-"));
     const workspace = join(root, "workspace");
     const home = join(root, "home");
     mkdirSync(workspace);
@@ -356,7 +356,7 @@ describe("Claude sessions and stream output", () => {
   });
 
   test("dispose terminates both the active child and its spawned descendants", async () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-claude-tree-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-claude-tree-"));
     const workspace = join(root, "workspace");
     const home = join(root, "home");
     mkdirSync(workspace);

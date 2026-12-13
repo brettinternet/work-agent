@@ -266,7 +266,7 @@ describe("SlackAgent transport", () => {
   });
 
   test("replies to bounded eligible messages missed while offline", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "slack-desk-catch-up-"));
+    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-"));
     const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
     writeFileSync(
@@ -341,7 +341,7 @@ describe("SlackAgent transport", () => {
   });
 
   test("ignores a thread parent Slack returns outside the catch-up window", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "slack-desk-catch-up-parent-"));
+    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-parent-"));
     const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
     writeFileSync(
@@ -387,7 +387,7 @@ describe("SlackAgent transport", () => {
   });
 
   test("silently skips stored conversations the bot can no longer access", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "slack-desk-catch-up-stale-"));
+    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-stale-"));
     const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
     writeFileSync(
@@ -454,7 +454,7 @@ describe("SlackAgent transport", () => {
   });
 
   test("only catches up messages with no evidence of a later reply or prior handling", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "slack-desk-catch-up-unanswered-"));
+    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-unanswered-"));
     const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
     writeFileSync(
@@ -562,7 +562,7 @@ describe("SlackAgent transport", () => {
   });
 
   test("does not advance markReconciled when targets exceed maxHistoryRequests", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "slack-desk-catch-up-limit-"));
+    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-limit-"));
     const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
     const initialReconciledAt = now - 60_000;
@@ -601,7 +601,7 @@ describe("SlackAgent transport", () => {
   });
 
   test("catches unanswered DM/thread requests followed by chatter and human-replied channel mentions", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "slack-desk-catch-up-chatter-"));
+    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-chatter-"));
     const statePath = join(directory, "state.json");
     const threadReplyStatePath = join(directory, "thread-replies.json");
     const now = 1_710_000_000_000;
@@ -706,7 +706,7 @@ describe("SlackAgent transport", () => {
   });
 
   test("dispatches caught-up turns concurrently without blocking sequentially on each LLM run", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "slack-desk-catch-up-concurrent-"));
+    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-concurrent-"));
     const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
     writeFileSync(
@@ -757,7 +757,7 @@ describe("SlackAgent transport", () => {
   });
 
   test("deduplicates a message delivered live while catch-up scans it", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "slack-desk-catch-up-race-"));
+    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-race-"));
     const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
     writeFileSync(
@@ -815,7 +815,7 @@ describe("SlackAgent transport", () => {
   });
 
   test("defers catch-up after a recent reconciliation", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "slack-desk-catch-up-cooldown-"));
+    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-cooldown-"));
     const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
     writeFileSync(
@@ -1345,7 +1345,7 @@ describe("SlackAgent transport", () => {
   });
 
   test("reacts to a repeated authorization denial after restart", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "slack-desk-denials-"));
+    const directory = mkdtempSync(join(tmpdir(), "work-agent-denials-"));
     const denialStatePath = join(directory, "slack-denials.json");
     try {
       new SlackAgent({

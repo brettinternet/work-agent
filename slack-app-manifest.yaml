@@ -1,11 +1,11 @@
 display_information:
-  name: SlackDeskBot
+  name: Work Agent
 features:
   app_home:
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
   bot_user:
-    display_name: SlackDeskBot
+    display_name: Work Agent
     always_online: false
 oauth_config:
   scopes:

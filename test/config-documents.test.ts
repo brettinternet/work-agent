@@ -208,29 +208,29 @@ describe("configuration documents", () => {
     const compose = await yaml("compose.yaml");
     const agent = compose.services?.agent;
     expect(agent).toMatchObject({
-      image: "${SLACK_DESK_IMAGE:-ghcr.io/brettinternet/slack-desk-bot:main}",
+      image: "${WORK_AGENT_IMAGE:-ghcr.io/brettinternet/work-agent:main}",
       init: true,
       stop_grace_period: "20s",
       cap_drop: ["ALL"],
       security_opt: ["no-new-privileges:true"],
     });
     expect(agent.environment).toMatchObject({
-      SLACK_AGENT_BACKEND: "pi",
-      SLACK_AGENT_CWD: "/workspace",
+      WORK_AGENT_BACKEND: "pi",
+      WORK_AGENT_CWD: "/workspace",
       PI_CODING_AGENT_DIR: "/config/pi-agent",
-      SLACK_AGENT_SESSION_DIR: "/var/lib/slack-desk/sessions",
-      SLACK_AGENT_INSTRUCTIONS: "${SLACK_AGENT_INSTRUCTIONS:-}",
-      SLACK_AGENT_INSTRUCTIONS_FILE: "${SLACK_AGENT_INSTRUCTIONS_FILE:-}",
-      SLACK_AGENT_MAX_ACTIVE_SESSIONS: "${SLACK_AGENT_MAX_ACTIVE_SESSIONS:-}",
-      SLACK_AGENT_SESSION_IDLE_MS: "${SLACK_AGENT_SESSION_IDLE_MS:-}",
-      SLACK_AGENT_TIMEOUT_MS: "${SLACK_AGENT_TIMEOUT_MS:-}",
-      SLACK_AGENT_QUEUE_WAIT_MS: "${SLACK_AGENT_QUEUE_WAIT_MS:-}",
-      SLACK_AGENT_MAX_QUEUE_PER_CONVERSATION: "${SLACK_AGENT_MAX_QUEUE_PER_CONVERSATION:-}",
-      SLACK_AGENT_MAX_CONCURRENT_CONVERSATIONS: "${SLACK_AGENT_MAX_CONCURRENT_CONVERSATIONS:-}",
-      SLACK_AGENT_MAX_GLOBAL_QUEUE: "${SLACK_AGENT_MAX_GLOBAL_QUEUE:-}",
-      SLACK_AGENT_MAX_PENDING_PER_USER: "${SLACK_AGENT_MAX_PENDING_PER_USER:-}",
-      SLACK_AGENT_RATE_LIMIT_BURST: "${SLACK_AGENT_RATE_LIMIT_BURST:-}",
-      SLACK_AGENT_RATE_LIMIT_REFILL_MS: "${SLACK_AGENT_RATE_LIMIT_REFILL_MS:-}",
+      WORK_AGENT_SESSION_DIR: "/var/lib/work-agent/sessions",
+      WORK_AGENT_INSTRUCTIONS: "${WORK_AGENT_INSTRUCTIONS:-}",
+      WORK_AGENT_INSTRUCTIONS_FILE: "${WORK_AGENT_INSTRUCTIONS_FILE:-}",
+      WORK_AGENT_MAX_ACTIVE_SESSIONS: "${WORK_AGENT_MAX_ACTIVE_SESSIONS:-}",
+      WORK_AGENT_SESSION_IDLE_MS: "${WORK_AGENT_SESSION_IDLE_MS:-}",
+      WORK_AGENT_TIMEOUT_MS: "${WORK_AGENT_TIMEOUT_MS:-}",
+      WORK_AGENT_QUEUE_WAIT_MS: "${WORK_AGENT_QUEUE_WAIT_MS:-}",
+      WORK_AGENT_MAX_QUEUE_PER_CONVERSATION: "${WORK_AGENT_MAX_QUEUE_PER_CONVERSATION:-}",
+      WORK_AGENT_MAX_CONCURRENT_CONVERSATIONS: "${WORK_AGENT_MAX_CONCURRENT_CONVERSATIONS:-}",
+      WORK_AGENT_MAX_GLOBAL_QUEUE: "${WORK_AGENT_MAX_GLOBAL_QUEUE:-}",
+      WORK_AGENT_MAX_PENDING_PER_USER: "${WORK_AGENT_MAX_PENDING_PER_USER:-}",
+      WORK_AGENT_RATE_LIMIT_BURST: "${WORK_AGENT_RATE_LIMIT_BURST:-}",
+      WORK_AGENT_RATE_LIMIT_REFILL_MS: "${WORK_AGENT_RATE_LIMIT_REFILL_MS:-}",
     });
 
     const requiredValues: Record<string, string> = {
@@ -253,7 +253,7 @@ describe("configuration documents", () => {
         resolvedEnv[key] = fallback;
       }
     }
-    resolvedEnv.SLACK_AGENT_CWD = process.cwd();
+    resolvedEnv.WORK_AGENT_CWD = process.cwd();
     const config = loadConfig(resolvedEnv);
     expect(config.instructions).toBeUndefined();
     expect(config.queueLimits.timeoutMs).toBe(300_000);
@@ -308,10 +308,10 @@ describe("configuration documents", () => {
 
   test("macOS service definition starts Hum without a login shell or embedded secrets", () => {
     const plist = launchAgentPlist(
-      "/Users/example/Slack Desk Bot",
+      "/Users/example/Work Agent",
       "/Users/example/.local/bin/mise",
-      "/Users/example/.config/slack-desk-bot/service.env",
-      "/Users/example/Library/Logs/SlackDeskBot",
+      "/Users/example/.config/work-agent/service.env",
+      "/Users/example/Library/Logs/work-agent",
     );
     expect(plist).toContain("<key>RunAtLoad</key><true/>");
     expect(plist).toContain("<key>KeepAlive</key>");
@@ -319,10 +319,10 @@ describe("configuration documents", () => {
     expect(plist).toContain("scripts/launch-agent.ts");
     expect(plist).toContain("service.env");
     expect(plist).toContain(
-      "<key>StandardOutPath</key><string>/Users/example/Library/Logs/SlackDeskBot/launchd.out.log</string>",
+      "<key>StandardOutPath</key><string>/Users/example/Library/Logs/work-agent/launchd.out.log</string>",
     );
     expect(plist).toContain(
-      "<key>StandardErrorPath</key><string>/Users/example/Library/Logs/SlackDeskBot/launchd.err.log</string>",
+      "<key>StandardErrorPath</key><string>/Users/example/Library/Logs/work-agent/launchd.err.log</string>",
     );
     expect(plist).not.toContain("/bin/zsh");
     expect(plist).not.toContain("-lc");
@@ -331,7 +331,7 @@ describe("configuration documents", () => {
   });
 
   test("LaunchAgent env loader loads shell metacharacters literally without evaluation", async () => {
-    const root = mkdtempSync(join(tmpdir(), "slack-desk-launch-env-"));
+    const root = mkdtempSync(join(tmpdir(), "work-agent-launch-env-"));
     const marker = join(root, "should-not-exist");
     const envFile = join(root, "service.env");
     const rawInstructions = `Use $(touch ${marker}) and \`touch ${marker}\`; keep $HOME literal`;
@@ -344,7 +344,7 @@ describe("configuration documents", () => {
           "",
           "SLACK_BOT_TOKEN=xoxb-test",
           "export SLACK_APP_TOKEN='xapp-test'",
-          `SLACK_AGENT_INSTRUCTIONS=${rawInstructions}`,
+          `WORK_AGENT_INSTRUCTIONS=${rawInstructions}`,
           `QUOTED_DOUBLE="literal $(id) and \`uname\` and $HOME\\nline2"`,
           `QUOTED_SINGLE='literal $(id) and \`uname\` and $HOME'`,
         ].join("\n"),
@@ -354,7 +354,7 @@ describe("configuration documents", () => {
       expect(loaded.EXISTING).toBe("keep");
       expect(loaded.SLACK_BOT_TOKEN).toBe("xoxb-test");
       expect(loaded.SLACK_APP_TOKEN).toBe("xapp-test");
-      expect(loaded.SLACK_AGENT_INSTRUCTIONS).toBe(rawInstructions);
+      expect(loaded.WORK_AGENT_INSTRUCTIONS).toBe(rawInstructions);
       expect(loaded.QUOTED_DOUBLE).toBe("literal $(id) and `uname` and $HOME\nline2");
       expect(loaded.QUOTED_SINGLE).toBe("literal $(id) and `uname` and $HOME");
       expect(await Bun.file(marker).exists()).toBe(false);
@@ -378,13 +378,13 @@ describe("configuration documents", () => {
         .filter((name): name is string => Boolean(name)),
     );
     const configSource = await readFile("src/config.ts", "utf8");
-    const productionNames = new Set(configSource.match(/SLACK_[A-Z0-9_]+/g) ?? []);
+    const productionNames = new Set(configSource.match(/(?:SLACK|WORK_AGENT)_[A-Z0-9_]+/g) ?? []);
     expect([...productionNames].filter((name) => !names.has(name))).toEqual([]);
 
     for (const required of [
       "SLACK_BOT_TOKEN",
       "SLACK_APP_TOKEN",
-      "SLACK_AGENT_CWD",
+      "WORK_AGENT_CWD",
       "SLACK_ALLOWED_USER_IDS",
     ]) {
       expect(names.has(required)).toBe(true);
@@ -394,7 +394,7 @@ describe("configuration documents", () => {
       loadConfig({
         SLACK_BOT_TOKEN: "xoxb-example",
         SLACK_APP_TOKEN: "xapp-example",
-        SLACK_AGENT_CWD: process.cwd(),
+        WORK_AGENT_CWD: process.cwd(),
         SLACK_ALLOWED_USER_IDS: "U01234567",
       }),
     ).not.toThrow();
