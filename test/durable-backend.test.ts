@@ -1,0 +1,451 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxToolCall,
+} from "@earendil-works/pi-ai/providers/faux";
+import { MemoryStorage } from "@earendil-works/pi-durable";
+import {
+  AgentBudgetExceededError,
+  type AgentRunObserver,
+  QueuedAgentBackend,
+  type ToolUseKind,
+  type TurnUsage,
+} from "../src/agent.ts";
+import {
+  AgentResponseError,
+  DurableAgentBackend,
+  prepareDurableInput,
+} from "../src/durable-backend.ts";
+import {
+  buildAgentModels,
+  checkModelReadiness,
+  resolveModelSelection,
+  SUPPORTED_PROVIDERS,
+} from "../src/models.ts";
+import { openStore } from "../src/storage/store.ts";
+
+const tempDirs: string[] = [];
+
+function createTempDir(prefix: string): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function createFauxSetup(
+  responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],
+) {
+  const faux = fauxProvider();
+  faux.setResponses(responses);
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const modelId = faux.provider.getModels()[0]!.id;
+  return {
+    faux,
+    models,
+    selection: {
+      model: { provider: faux.provider.id, modelId },
+      thinkingLevel: "off" as const,
+    },
+  };
+}
+
+describe("DurableAgentBackend", () => {
+  test("persists 1:1 Slack thread and DM conversations across SQLite restart", async () => {
+    const workspace = createTempDir("work-agent-durable-ws-");
+    const stateDir = join(createTempDir("work-agent-durable-state-"), "durable");
+
+    const first = await DurableAgentBackend.open(workspace, {
+      stateDir,
+      modelSelection: { model: { provider: "faux", modelId: "faux-1" }, thinkingLevel: "off" },
+      env: { WORK_AGENT_PROVIDER: "faux" },
+    });
+    try {
+      const threadReply = await first.run({
+        conversationId: "C1:1700000000.000100",
+        requesterId: "U1",
+        prompt: "Hello thread",
+      });
+      const dmReply = await first.run({
+        conversationId: "dm:D1",
+        requesterId: "U1",
+        prompt: "Hello DM",
+      });
+      expect(threadReply).toContain("Synthetic response");
+      expect(dmReply).toContain("Synthetic response");
+      expect(await first.hasConversation("C1:1700000000.000100")).toBe(true);
+      expect(await first.hasConversation("dm:D1")).toBe(true);
+      expect(await first.hasConversation("C1:missing")).toBe(false);
+
+      const list = await first.listConversations();
+      expect(list.map((c) => c.conversationId).sort()).toEqual(["C1:1700000000.000100", "dm:D1"]);
+      expect(list[0]!.sessionId).not.toBe(list[1]!.sessionId);
+    } finally {
+      await first.close();
+    }
+
+    // Reopen on the same durable state directory: mappings and transcripts persist.
+    const second = await DurableAgentBackend.open(workspace, {
+      stateDir,
+      modelSelection: { model: { provider: "faux", modelId: "faux-1" }, thinkingLevel: "off" },
+      env: { WORK_AGENT_PROVIDER: "faux" },
+    });
+    try {
+      expect(await second.hasConversation("C1:1700000000.000100")).toBe(true);
+      expect(await second.hasConversation("dm:D1")).toBe(true);
+      const status = await second.sessionCommand("C1:1700000000.000100", "status");
+      expect(status).toContain("Model: faux/faux-1");
+      expect(status).toContain("Messages: 2");
+      expect(status).toContain("Persisted: yes");
+    } finally {
+      await second.close();
+    }
+  });
+
+  test("isolates per-conversation active-turn requester context under concurrent turns", async () => {
+    const workspace = createTempDir("work-agent-durable-concurrent-");
+    const setup = createFauxSetup([
+      // First two model calls issue DM tool calls for two concurrent conversations.
+      fauxAssistantMessage(
+        fauxToolCall("slack_send_direct_message", { userId: "U0TARGETA", text: "from-A" }),
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage(
+        fauxToolCall("slack_send_direct_message", { userId: "U0TARGETB", text: "from-B" }),
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("Done A"),
+      fauxAssistantMessage("Done B"),
+    ]);
+
+    const backend = await DurableAgentBackend.fromStorage(
+      workspace,
+      new MemoryStorage(),
+      setup.models,
+      { modelSelection: setup.selection },
+    );
+
+    const bothEntered = Promise.withResolvers<void>();
+    let entered = 0;
+    const seen: Array<{ turn: string; userId: string; text: string }> = [];
+
+    const makeSender = (turnName: string) => async (message: { userId: string; text: string }) => {
+      seen.push({ turn: turnName, userId: message.userId, text: message.text });
+      entered++;
+      if (entered === 2) bothEntered.resolve();
+      await bothEntered.promise;
+      return {
+        recipientId: message.userId,
+        recipientName: turnName,
+        channel: `D_${turnName}`,
+        ts: "1.0",
+      };
+    };
+
+    try {
+      const [replyA, replyB] = await Promise.all([
+        backend.run({
+          conversationId: "C1:1",
+          requesterId: "U_ALICE",
+          prompt: "Tell target A",
+          context: { sendDirectMessage: makeSender("ALICE") },
+        }),
+        backend.run({
+          conversationId: "C2:2",
+          requesterId: "U_BOB",
+          prompt: "Tell target B",
+          context: { sendDirectMessage: makeSender("BOB") },
+        }),
+      ]);
+
+      expect([replyA, replyB].sort()).toEqual(["Done A", "Done B"]);
+      expect(seen).toHaveLength(2);
+      // Each turn's sender received its own tool call without cross-talk.
+      const aliceCall = seen.find((s) => s.turn === "ALICE");
+      const bobCall = seen.find((s) => s.turn === "BOB");
+      expect(aliceCall).toBeDefined();
+      expect(bobCall).toBeDefined();
+      expect(aliceCall!.userId).not.toBe(bobCall!.userId);
+    } finally {
+      await backend.close();
+    }
+  });
+
+  test("observes tool use, streaming output, and usage and enforces per-turn budgets via QueuedAgentBackend", async () => {
+    const workspace = createTempDir("work-agent-durable-obs-");
+    writeFileSync(join(workspace, "readme.txt"), "hello durable\n");
+
+    const setup = createFauxSetup([
+      fauxAssistantMessage(fauxToolCall("read", { path: "readme.txt" }), {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("Read complete: hello durable"),
+    ]);
+
+    const backend = await DurableAgentBackend.fromStorage(
+      workspace,
+      new MemoryStorage(),
+      setup.models,
+      { modelSelection: setup.selection },
+    );
+
+    const toolKinds: Array<ToolUseKind | undefined> = [];
+    let outputChars = 0;
+    const usages: TurnUsage[] = [];
+    const observer: AgentRunObserver = {
+      onToolUse: (kind) => toolKinds.push(kind),
+      onOutput: (chars) => {
+        outputChars += chars;
+      },
+      onUsage: (u) => usages.push(u),
+    };
+
+    try {
+      const reply = await backend.run(
+        { conversationId: "C1:obs", requesterId: "U1", prompt: "Read readme.txt" },
+        observer,
+      );
+      expect(reply).toBe("Read complete: hello durable");
+      expect(toolKinds).toEqual(["local"]);
+      expect(outputChars).toBeGreaterThanOrEqual("Read complete: hello durable".length);
+      expect(usages).toHaveLength(2);
+      expect(usages[0]?.tokens).toBeGreaterThan(0);
+      expect(usages[1]?.tokens).toBeGreaterThan(0);
+    } finally {
+      await backend.close();
+    }
+
+    // Verify budget abort through QueuedAgentBackend trips on token limit.
+    const budgetSetup = createFauxSetup([
+      fauxAssistantMessage(fauxToolCall("read", { path: "readme.txt" }), {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("Should not reach"),
+    ]);
+    const inner = await DurableAgentBackend.fromStorage(
+      workspace,
+      new MemoryStorage(),
+      budgetSetup.models,
+      { modelSelection: budgetSetup.selection },
+    );
+    const queued = new QueuedAgentBackend(inner, {
+      timeoutMs: 10_000,
+      queueWaitMs: 10_000,
+      maxQueuedPerConversation: 2,
+      maxConcurrentConversations: 2,
+      maxGlobalQueue: 10,
+      maxPendingPerRequester: 2,
+      rateLimitBurst: 10,
+      rateLimitRefillMs: 1_000,
+    });
+    try {
+      await expect(
+        queued.run({
+          conversationId: "C1:budget",
+          requesterId: "U1",
+          prompt: "Exceed budget",
+          budget: {
+            maxToolCalls: 10,
+            maxResearchCalls: 5,
+            maxOutputCharacters: 10_000,
+            wallTimeMs: 10_000,
+            maxTokens: 10,
+          },
+        }),
+      ).rejects.toBeInstanceOf(AgentBudgetExceededError);
+    } finally {
+      queued.dispose();
+      await inner.close();
+    }
+  });
+
+  test("supports cancellation, reset with retained history, error propagation, and zero-tool summarize", async () => {
+    const workspace = createTempDir("work-agent-durable-ctrl-");
+    const setup = createFauxSetup([
+      fauxAssistantMessage("First answer"),
+      fauxAssistantMessage("Summary answer"),
+      (_ctx, options) =>
+        new Promise<never>((_resolve, reject) => {
+          options?.signal?.addEventListener(
+            "abort",
+            () => reject(options.signal?.reason ?? new Error("aborted")),
+            { once: true },
+          );
+        }),
+      fauxAssistantMessage("After reset"),
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider down" }),
+    ]);
+
+    const backend = await DurableAgentBackend.fromStorage(
+      workspace,
+      new MemoryStorage(),
+      setup.models,
+      { modelSelection: setup.selection },
+    );
+
+    try {
+      expect(
+        await backend.run({ conversationId: "C1:ctrl", requesterId: "U1", prompt: "Hi" }),
+      ).toBe("First answer");
+      const beforeStatus = await backend.sessionCommand("C1:ctrl", "status");
+
+      // Out-of-band summarize does not touch persisted conversations.
+      expect(await backend.summarize("Summarize this")).toBe("Summary answer");
+      expect(await backend.listConversations()).toHaveLength(1);
+
+      // Cancellation via AbortSignal aborts the durable conversation cleanly.
+      const controller = new AbortController();
+      const pending = backend.run({
+        conversationId: "C1:ctrl",
+        requesterId: "U1",
+        prompt: "Hang",
+        signal: controller.signal,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      controller.abort(new Error("cancelled-by-test"));
+      await expect(pending).rejects.toThrow("cancelled-by-test");
+
+      // Reset creates a new session while retaining previous conversation in storage.
+      const resetMsg = await backend.sessionCommand("C1:ctrl", "reset");
+      expect(resetMsg).toContain("Session reset. Previous history was retained");
+      const afterResetReply = await backend.run({
+        conversationId: "C1:ctrl",
+        requesterId: "U1",
+        prompt: "Fresh start",
+      });
+      expect(afterResetReply).toBe("After reset");
+      const afterStatus = await backend.sessionCommand("C1:ctrl", "status");
+      expect(afterStatus).not.toBe(beforeStatus);
+
+      // Provider error surfaces as AgentResponseError.
+      await expect(
+        backend.run({ conversationId: "C1:ctrl", requesterId: "U1", prompt: "Fail" }),
+      ).rejects.toBeInstanceOf(AgentResponseError);
+    } finally {
+      await backend.close();
+    }
+  });
+
+  test("prepareDurableInput formats text and image attachments", () => {
+    expect(prepareDurableInput("hello", [])).toBe("hello");
+    const withImage = prepareDurableInput("inspect", [
+      { kind: "image", name: "a.png", mediaType: "image/png", data: "AAAA" },
+    ]);
+    expect(Array.isArray(withImage)).toBe(true);
+    expect(withImage).toEqual([
+      { type: "text", text: "inspect" },
+      { type: "image", data: "AAAA", mimeType: "image/png" },
+    ]);
+  });
+});
+
+describe("Multi-provider pi-ai selection", () => {
+  test("resolves all supported providers and validates readiness", async () => {
+    const stateDir = join(createTempDir("work-agent-models-"), "durable");
+    const store = await openStore(stateDir);
+    try {
+      expect(SUPPORTED_PROVIDERS).toEqual([
+        "faux",
+        "anthropic",
+        "openai",
+        "openai-codex",
+        "openrouter",
+        "google",
+      ]);
+
+      // Defaults to anthropic
+      expect(resolveModelSelection({})).toEqual({
+        model: { provider: "anthropic", modelId: "claude-sonnet-4-6" },
+        thinkingLevel: "medium",
+      });
+
+      // Custom model and thinking level
+      expect(
+        resolveModelSelection({
+          WORK_AGENT_PROVIDER: "openrouter",
+          WORK_AGENT_MODEL: "custom/model-x",
+          WORK_AGENT_THINKING: "high",
+        }),
+      ).toEqual({
+        model: { provider: "openrouter", modelId: "custom/model-x" },
+        thinkingLevel: "high",
+      });
+
+      expect(() => resolveModelSelection({ WORK_AGENT_PROVIDER: "invalid" })).toThrow(
+        "WORK_AGENT_PROVIDER",
+      );
+      expect(() => resolveModelSelection({ WORK_AGENT_THINKING: "turbo" })).toThrow(
+        "WORK_AGENT_THINKING",
+      );
+
+      // OpenRouter fallback model registration works for unlisted model IDs.
+      const orModels = buildAgentModels(
+        store.credentials,
+        "openrouter",
+        { OPENROUTER_API_KEY: "or-test-key" },
+        "custom/unlisted-model",
+      );
+      expect(orModels.getModel("openrouter", "custom/unlisted-model")?.id).toBe(
+        "custom/unlisted-model",
+      );
+
+      // Readiness checks for API key, faux, and openai-codex OAuth
+      expect(
+        await checkModelReadiness(
+          resolveModelSelection({ WORK_AGENT_PROVIDER: "faux" }),
+          stateDir,
+          {},
+        ),
+      ).toContain("faux/faux-1");
+      expect(
+        await checkModelReadiness(
+          resolveModelSelection({ WORK_AGENT_PROVIDER: "anthropic" }),
+          stateDir,
+          { ANTHROPIC_API_KEY: "sk-ant-test" },
+        ),
+      ).toContain("ANTHROPIC_API_KEY");
+      await expect(
+        checkModelReadiness(resolveModelSelection({ WORK_AGENT_PROVIDER: "openai" }), stateDir, {}),
+      ).rejects.toThrow("OPENAI_API_KEY");
+      await expect(
+        checkModelReadiness(resolveModelSelection({ WORK_AGENT_PROVIDER: "google" }), stateDir, {}),
+      ).rejects.toThrow("GEMINI_API_KEY");
+      await expect(
+        checkModelReadiness(
+          resolveModelSelection({ WORK_AGENT_PROVIDER: "openai-codex" }),
+          stateDir,
+          {},
+        ),
+      ).rejects.toThrow("task login");
+
+      await store.credentials.modify("openai-codex", async () => ({
+        type: "oauth",
+        access: "tok",
+        refresh: "ref",
+        expires: Date.now() + 60_000,
+      }));
+      expect(
+        await checkModelReadiness(
+          resolveModelSelection({ WORK_AGENT_PROVIDER: "openai-codex" }),
+          stateDir,
+          {},
+        ),
+      ).toContain("oauth");
+    } finally {
+      await store.storage.close(context);
+      await store.release();
+    }
+  });
+});

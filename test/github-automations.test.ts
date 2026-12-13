@@ -240,17 +240,12 @@ describe("GitHub watches", () => {
   });
   test("tool schema only offers configured sources and fields", () => {
     function schema(kinds: ("linear-issue" | "github-pr" | "github-issue")[]) {
-      let parameters: any;
       const extension = slackAutomationTool(() => {
         throw new Error("not called");
       }, kinds);
-      if (typeof extension === "function") throw new Error("Unexpected extension factory");
-      extension.factory({
-        registerTool: (tool: { parameters: unknown }) => {
-          parameters = tool.parameters;
-        },
-      } as any);
-      return parameters.properties;
+      const tool = extension.tools?.[0];
+      if (!tool) throw new Error("Expected automation tool");
+      return (tool.parameters as any).properties;
     }
     expect(schema(["linear-issue"]).source.properties.kind.enum).toEqual(["linear-issue"]);
     expect(schema(["github-pr", "github-issue"]).source.properties.kind.enum).toEqual([

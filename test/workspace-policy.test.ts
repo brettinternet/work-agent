@@ -3,13 +3,21 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ToolExecutionResult } from "@earendil-works/pi-durable";
 import {
+  checkWorkspaceToolCall,
   createWorkspaceTools,
   filterSensitiveToolOutput,
   isPathInWorkspace,
   isSensitiveWorkspacePath,
-  workspacePolicy,
 } from "../src/workspace-policy.ts";
+
+function resultText(result: unknown): string {
+  const output = (result as ToolExecutionResult).output;
+  const first = output?.[0] as { type?: string; text?: string } | undefined;
+  return first?.text ?? "";
+}
 
 const workspace = process.cwd();
 const temporaryDirectories: string[] = [];
@@ -27,24 +35,16 @@ afterEach(() => {
 });
 
 describe("workspace policy", () => {
-  test("blocks every tool outside the service allowlist", async () => {
-    let toolCall: ((event: { toolName: string; input: unknown }) => unknown) | undefined;
-    const policy = workspacePolicy(workspace, ["read"]);
-    if (typeof policy === "function") throw new Error("Expected a named policy extension");
-    await policy.factory({
-      on: (eventName: string, handler: typeof toolCall) => {
-        if (eventName === "tool_call") toolCall = handler;
-      },
-    } as never);
-
-    expect(toolCall?.({ toolName: "read", input: { path: "README.md" } })).toBeUndefined();
-    expect(toolCall?.({ toolName: "write", input: { path: "output.txt" } })).toEqual({
-      block: true,
-      reason: "Tool is not allowed for the Slack service: write",
+  test("blocks every tool outside the service allowlist", () => {
+    const allowed = new Set(["read"]);
+    expect(
+      checkWorkspaceToolCall(workspace, "read", { path: "README.md" }, allowed),
+    ).toBeUndefined();
+    expect(checkWorkspaceToolCall(workspace, "write", { path: "output.txt" }, allowed)).toEqual({
+      block: "Tool is not allowed for the Slack service: write",
     });
-    expect(toolCall?.({ toolName: "extension_shell", input: {} })).toEqual({
-      block: true,
-      reason: "Tool is not allowed for the Slack service: extension_shell",
+    expect(checkWorkspaceToolCall(workspace, "extension_shell", {}, allowed)).toEqual({
+      block: "Tool is not allowed for the Slack service: extension_shell",
     });
   });
 
@@ -236,21 +236,17 @@ describe("workspace policy", () => {
     );
     const grepResult = await tools
       .get("grep")!
-      .execute("1", { pattern: "SECRET_" }, undefined, undefined, {
-        cwd: temporaryWorkspace,
-      } as never);
-    expect((grepResult.content[0] as { text: string }).text).toBe("No matches found");
+      .execute({ pattern: "SECRET_" }, {} as never, BACKGROUND_CONTEXT);
+    expect(resultText(grepResult)).toBe("No matches found");
 
     const findResult = await tools
       .get("find")!
-      .execute("2", { pattern: "*" }, undefined, undefined, { cwd: temporaryWorkspace } as never);
-    const findLines = (findResult.content[0] as { text: string }).text.split("\n").sort();
+      .execute({ pattern: "*" }, {} as never, BACKGROUND_CONTEXT);
+    const findLines = resultText(findResult).split("\n").sort();
     expect(findLines).toEqual(["No issues.md", "[notes].txt"]);
 
-    const lsResult = await tools
-      .get("ls")!
-      .execute("3", {}, undefined, undefined, { cwd: temporaryWorkspace } as never);
-    const lsLines = (lsResult.content[0] as { text: string }).text.split("\n").sort();
+    const lsResult = await tools.get("ls")!.execute({}, {} as never, BACKGROUND_CONTEXT);
+    const lsLines = resultText(lsResult).split("\n").sort();
     expect(lsLines).toEqual(["No issues.md", "[notes].txt"]);
   });
 
@@ -277,74 +273,44 @@ describe("workspace policy", () => {
       const grep = tools.get("grep")!;
       const find = tools.get("find")!;
       const ls = tools.get("ls")!;
-      const ctx = { cwd: temporaryWorkspace } as never;
+      const api = {} as never;
 
       // Matching a sensitive file (even with glob: ".env") is indistinguishable from no match,
       // and .env.unreadable (0o000) is never opened so rg emits no permission error.
-      const secretMatch = await grep.execute(
-        "1",
-        { pattern: "TOP_SECRET" },
-        undefined,
-        undefined,
-        ctx,
-      );
+      const secretMatch = await grep.execute({ pattern: "TOP_SECRET" }, api, BACKGROUND_CONTEXT);
       const globProbe = await grep.execute(
-        "2",
         { pattern: "TOP_SECRET", glob: ".env" },
-        undefined,
-        undefined,
-        ctx,
+        api,
+        BACKGROUND_CONTEXT,
       );
-      const missMatch = await grep.execute(
-        "3",
-        { pattern: "DOES_NOT_EXIST" },
-        undefined,
-        undefined,
-        ctx,
-      );
+      const missMatch = await grep.execute({ pattern: "DOES_NOT_EXIST" }, api, BACKGROUND_CONTEXT);
       const awsMatch = await grep.execute(
-        "4",
         { path: ".aws", pattern: "aws_secret_access_key" },
-        undefined,
-        undefined,
-        ctx,
+        api,
+        BACKGROUND_CONTEXT,
       );
-      expect((secretMatch.content[0] as { text: string }).text).toBe("No matches found");
-      expect((globProbe.content[0] as { text: string }).text).toBe("No matches found");
-      expect((missMatch.content[0] as { text: string }).text).toBe("No matches found");
-      expect((awsMatch.content[0] as { text: string }).text).toBe("No matches found");
+      expect(resultText(secretMatch)).toBe("No matches found");
+      expect(resultText(globProbe)).toBe("No matches found");
+      expect(resultText(missMatch)).toBe("No matches found");
+      expect(resultText(awsMatch)).toBe("No matches found");
 
-      const findEnv = await find.execute("5", { pattern: ".env" }, undefined, undefined, ctx);
-      const findMiss = await find.execute(
-        "6",
-        { pattern: "missing.xyz" },
-        undefined,
-        undefined,
-        ctx,
-      );
-      const findAws = await find.execute(
-        "7",
-        { path: ".aws", pattern: "*" },
-        undefined,
-        undefined,
-        ctx,
-      );
-      const findAll = await find.execute("8", { pattern: "*" }, undefined, undefined, ctx);
-      expect((findEnv.content[0] as { text: string }).text).toBe("No files found matching pattern");
-      expect((findMiss.content[0] as { text: string }).text).toBe(
-        "No files found matching pattern",
-      );
-      expect((findAws.content[0] as { text: string }).text).toBe("No files found matching pattern");
-      expect((findAll.content[0] as { text: string }).text).not.toContain(".env");
-      expect((findAll.content[0] as { text: string }).text).not.toContain("escape.txt");
-      expect((findAll.content[0] as { text: string }).text).not.toContain("env-alias.txt");
-      expect((findAll.content[0] as { text: string }).text).toContain("public.txt");
+      const findEnv = await find.execute({ pattern: ".env" }, api, BACKGROUND_CONTEXT);
+      const findMiss = await find.execute({ pattern: "missing.xyz" }, api, BACKGROUND_CONTEXT);
+      const findAws = await find.execute({ path: ".aws", pattern: "*" }, api, BACKGROUND_CONTEXT);
+      const findAll = await find.execute({ pattern: "*" }, api, BACKGROUND_CONTEXT);
+      expect(resultText(findEnv)).toBe("No files found matching pattern");
+      expect(resultText(findMiss)).toBe("No files found matching pattern");
+      expect(resultText(findAws)).toBe("No files found matching pattern");
+      expect(resultText(findAll)).not.toContain(".env");
+      expect(resultText(findAll)).not.toContain("escape.txt");
+      expect(resultText(findAll)).not.toContain("env-alias.txt");
+      expect(resultText(findAll)).toContain("public.txt");
 
-      const lsRoot = await ls.execute("9", {}, undefined, undefined, ctx);
-      expect((lsRoot.content[0] as { text: string }).text).not.toContain(".env");
-      expect((lsRoot.content[0] as { text: string }).text).not.toContain("escape.txt");
-      expect((lsRoot.content[0] as { text: string }).text).not.toContain("env-alias.txt");
-      expect((lsRoot.content[0] as { text: string }).text).toContain("public.txt");
+      const lsRoot = await ls.execute({}, api, BACKGROUND_CONTEXT);
+      expect(resultText(lsRoot)).not.toContain(".env");
+      expect(resultText(lsRoot)).not.toContain("escape.txt");
+      expect(resultText(lsRoot)).not.toContain("env-alias.txt");
+      expect(resultText(lsRoot)).toContain("public.txt");
     } finally {
       chmodSync(unreadableEnv, 0o600);
     }
@@ -391,7 +357,7 @@ describe("workspace policy", () => {
     }
 
     const readTool = createWorkspaceTools(temporaryWorkspace, ["read"])[0]!;
-    const ctx = { cwd: temporaryWorkspace } as never;
+    const api = {} as never;
 
     for (const blockedPath of [
       "Screenshot 1 AM.txt",
@@ -404,17 +370,69 @@ describe("workspace policy", () => {
       "l'\u00E9tude.txt",
     ]) {
       await expect(
-        readTool.execute("1", { path: blockedPath }, undefined, undefined, ctx),
+        readTool.execute({ path: blockedPath }, api, BACKGROUND_CONTEXT),
       ).rejects.toThrow();
     }
 
     const allowed = await readTool.execute(
-      "2",
       { path: "Screenshot 2 AM.txt" },
-      undefined,
-      undefined,
-      ctx,
+      api,
+      BACKGROUND_CONTEXT,
     );
-    expect((allowed.content[0] as { text: string }).text).toBe("safe screenshot\n");
+    expect(resultText(allowed)).toBe("safe screenshot\n");
+  });
+
+  test("read-write edit and write tools enforce workspace and sensitive-path confinement", async () => {
+    const temporaryWorkspace = createTempDir("slack-agent-rw-tools-");
+    const outsideDir = createTempDir("slack-agent-rw-outside-");
+    const tools = new Map(
+      createWorkspaceTools(temporaryWorkspace, ["read", "edit", "write"]).map((tool) => [
+        tool.name,
+        tool,
+      ]),
+    );
+    const writeTool = tools.get("write")!;
+    const editTool = tools.get("edit")!;
+    const readTool = tools.get("read")!;
+    const api = {} as never;
+
+    const written = await writeTool.execute(
+      { path: "nested/hello.txt", content: "hello world\nsecond line\n" },
+      api,
+      BACKGROUND_CONTEXT,
+    );
+    expect(resultText(written)).toContain("Successfully wrote");
+
+    const edited = await editTool.execute(
+      {
+        path: "nested/hello.txt",
+        edits: [{ oldText: "hello world", newText: "hello durable" }],
+      },
+      api,
+      BACKGROUND_CONTEXT,
+    );
+    expect(resultText(edited)).toContain("-hello world");
+    expect(resultText(edited)).toContain("+hello durable");
+
+    const readBack = await readTool.execute({ path: "nested/hello.txt" }, api, BACKGROUND_CONTEXT);
+    expect(resultText(readBack)).toBe("hello durable\nsecond line\n");
+
+    await expect(
+      writeTool.execute({ path: ".env", content: "SECRET=1" }, api, BACKGROUND_CONTEXT),
+    ).rejects.toThrow("sensitive");
+    await expect(
+      writeTool.execute(
+        { path: join(outsideDir, "escape.txt"), content: "nope" },
+        api,
+        BACKGROUND_CONTEXT,
+      ),
+    ).rejects.toThrow("outside");
+    await expect(
+      editTool.execute(
+        { path: ".env", edits: [{ oldText: "a", newText: "b" }] },
+        api,
+        BACKGROUND_CONTEXT,
+      ),
+    ).rejects.toThrow("sensitive");
   });
 });

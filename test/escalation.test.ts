@@ -2,9 +2,18 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxToolCall,
+} from "@earendil-works/pi-ai/providers/faux";
+import { MemoryStorage, type ToolExecutionResult } from "@earendil-works/pi-durable";
 import { startApplication } from "../src/application.ts";
 import { loadConfig } from "../src/config.ts";
 import { runDoctor } from "../src/doctor.ts";
+import { DurableAgentBackend } from "../src/durable-backend.ts";
 import {
   CategoryRateLimiter,
   checkInboxReadiness,
@@ -24,7 +33,6 @@ import {
   validateInboxTokenFile,
   validateInboxUrl,
 } from "../src/escalation.ts";
-import { createPiResources } from "../src/pi-backend.ts";
 import { buildSlackRequestContext } from "../src/slack-transport.ts";
 
 const tempDirs: string[] = [];
@@ -494,32 +502,65 @@ describe("Secret redaction, per-category rate limiting, and one-way boundary", (
       reason: "rate_limited",
     });
 
-    // Tool wrapper strips any extra properties and registers via MCP capability bridge
-    let registeredExecute:
-      | ((
-          id: string,
-          params: Record<string, unknown>,
-        ) => Promise<{ content: Array<{ type: string; text: string }> }>)
-      | undefined;
+    // Tool wrapper strips any extra properties and registers via pi-durable defineTool
     const ext = operatorEscalationTool(async () => ({
       notified: true,
       // Simulate accidental extra fields to verify strict one-way filtering
       ...({ personalMemory: "private", event_id: "evt_1" } as object),
     }));
-    (typeof ext === "function" ? ext : ext.factory)({
-      registerTool(tool: { name: string; execute: typeof registeredExecute }) {
-        expect(tool.name).toBe(ESCALATE_TO_OPERATOR_TOOL);
-        registeredExecute = tool.execute;
-      },
-    } as never);
-    const toolResult = await registeredExecute!("call-1", { summary: "Urgent question" });
-    expect(JSON.parse(toolResult.content[0]!.text)).toEqual({ notified: true });
-
-    // Pi resources expose escalate_to_operator when operatorEscalator is provided
-    const resources = createPiResources(process.cwd(), {
-      operatorEscalator: async () => ({ notified: true }),
+    const tool = ext.tools?.[0];
+    expect(tool?.name).toBe(ESCALATE_TO_OPERATOR_TOOL);
+    const toolResult = (await tool!.execute(
+      { summary: "Urgent question" },
+      {} as never,
+      BACKGROUND_CONTEXT,
+    )) as ToolExecutionResult;
+    const firstOutput = toolResult.output?.[0] as { text?: string } | undefined;
+    expect(JSON.parse(firstOutput?.text ?? "")).toEqual({
+      notified: true,
     });
-    expect(resources.allowedTools).toContain(ESCALATE_TO_OPERATOR_TOOL);
+
+    // DurableAgentBackend wires escalate_to_operator with per-conversation active-turn isolation
+    const faux = fauxProvider();
+    faux.setResponses([
+      fauxAssistantMessage(
+        fauxToolCall(ESCALATE_TO_OPERATOR_TOOL, { summary: "Urgent deploy blocker" }),
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("Escalated to operator."),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const durable = await DurableAgentBackend.fromStorage(
+      process.cwd(),
+      new MemoryStorage(),
+      models,
+      {
+        escalationEnabled: true,
+        modelSelection: {
+          model: { provider: faux.provider.id, modelId: faux.provider.getModels()[0]!.id },
+          thinkingLevel: "off",
+        },
+      },
+    );
+    const escalatedSummaries: string[] = [];
+    try {
+      const reply = await durable.run({
+        conversationId: "C1:esc",
+        requesterId: "U_COWORKER",
+        prompt: "Alert the operator",
+        context: {
+          escalateToOperator: async (input) => {
+            escalatedSummaries.push(input.summary);
+            return { notified: true };
+          },
+        },
+      });
+      expect(reply).toBe("Escalated to operator.");
+      expect(escalatedSummaries).toEqual(["Urgent deploy blocker"]);
+    } finally {
+      await durable.close();
+    }
     clock += 60_001;
   });
 });
@@ -600,7 +641,6 @@ describe("Config validation, doctor checks, and application hooks", () => {
 
     const result = await runDoctor(env, {
       homeDirectory: home,
-      agentDirectory: agentDir,
       portAvailable: async () => true,
       socketAvailable: async () => true,
       slackAuth: async () => ({ user_id: "U_BOT", response_metadata: { scopes: ["files:write"] } }),
@@ -672,7 +712,6 @@ describe("Config validation, doctor checks, and application hooks", () => {
     const app = await startApplication(config, {
       log: () => {},
       homeDirectory: home,
-      agentDirectory: agentDir,
       notifier,
       piReady: async () => "ok",
       loadUsers: async () => [],

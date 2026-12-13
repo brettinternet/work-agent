@@ -1,6 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { formatSize, generateUnifiedPatch } from "@earendil-works/pi-coding-agent";
 import {
   boundedInteger,
   contributorLabels,
@@ -25,6 +24,7 @@ import {
   rawGit,
 } from "./brokered-runner.ts";
 import type { GitSlackIdentityResolver } from "./git-slack-identities.ts";
+import { formatSize, generateUnifiedPatch } from "./text-format.ts";
 
 export const GIT_ACTIONS = [
   "overview",

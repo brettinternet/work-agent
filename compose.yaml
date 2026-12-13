@@ -12,6 +12,13 @@ services:
       SLACK_ALLOWED_USER_IDS: ${SLACK_ALLOWED_USER_IDS:?Set SLACK_ALLOWED_USER_IDS}
       SLACK_OPERATOR_USER_IDS: ${SLACK_OPERATOR_USER_IDS:-}
       WORK_AGENT_BACKEND: pi
+      WORK_AGENT_PROVIDER: ${WORK_AGENT_PROVIDER:-anthropic}
+      WORK_AGENT_MODEL: ${WORK_AGENT_MODEL:-}
+      WORK_AGENT_THINKING: ${WORK_AGENT_THINKING:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       WORK_AGENT_MODE: ${WORK_AGENT_MODE:-read-only}
       WORK_AGENT_COMMAND_MODE: ${WORK_AGENT_COMMAND_MODE:-off}
       WORK_AGENT_MCP_CONFIG_FILE: ${WORK_AGENT_MCP_CONFIG_FILE:-}
@@ -31,17 +38,13 @@ services:
       WORK_AGENT_CWD: /workspace
       WORK_AGENT_HEALTH_HOST: 0.0.0.0
       WORK_AGENT_HEALTH_PORT: 3210
-      WORK_AGENT_SESSION_DIR: /var/lib/work-agent/sessions
+      WORK_AGENT_SESSION_DIR: /var/lib/work-agent/durable
       WORK_AGENT_SOCKET_PATH: /var/lib/work-agent/control.sock
-      PI_CODING_AGENT_DIR: /config/pi-agent
     volumes:
       - type: bind
         source: ${WORK_AGENT_WORKSPACE:?Set WORK_AGENT_WORKSPACE to an absolute host path}
         target: /workspace
         read_only: ${WORK_AGENT_WORKSPACE_READ_ONLY:-true}
-      - type: bind
-        source: ${WORK_AGENT_PI_AGENT_DIR:?Set WORK_AGENT_PI_AGENT_DIR to the host Pi agent directory}
-        target: /config/pi-agent
       - type: volume
         source: state
         target: /var/lib/work-agent

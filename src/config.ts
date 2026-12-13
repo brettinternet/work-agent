@@ -11,6 +11,7 @@ import {
   validateInboxUrl,
 } from "./escalation.ts";
 import { loadMcpConfig, type McpConfig } from "./mcp-context.ts";
+import { type ModelSelection, resolveModelSelection } from "./models.ts";
 
 export type AgentMode = "read-only" | "read-write";
 export type AgentCommandMode = "off" | "brokered";
@@ -25,6 +26,7 @@ export interface Config {
   agentBackend: AgentBackendKind;
   agentMode: AgentMode;
   agentCommandMode: AgentCommandMode;
+  modelSelection: ModelSelection;
   enableRepoFun?: boolean;
   instructions?: string;
   mcp?: { path: string; config: McpConfig };
@@ -37,6 +39,7 @@ export interface Config {
   rollingBudgets: { standard: readonly RollingBudget[]; elevated: readonly RollingBudget[] };
   configuredMaxConcurrentConversations: number;
   sessionDir?: string;
+  durableStateDir: string;
   maxActiveSessions: number;
   sessionIdleMs: number;
   healthHost: string;
@@ -102,6 +105,33 @@ export function defaultSocketPath(environment: NodeJS.ProcessEnv = process.env):
       ? join(homedir(), "Library", "Application Support", "work-agent")
       : environment.XDG_RUNTIME_DIR?.trim() || join(homedir(), ".local", "state", "work-agent");
   return join(base, "control.sock");
+}
+
+function isInsideDir(filePath: string, directoryPath: string): boolean {
+  const rel = relative(resolve(directoryPath), resolve(filePath));
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+/**
+ * Resolves the dedicated owner-only SQLite state directory (`owner.sqlite`, `session.sqlite`,
+ * `app.sqlite`, `auth.json`). Kept separate from the control socket directory so `openStore`
+ * enforces strict regular-file 0700/0600 tree invariants.
+ */
+export function resolveDurableStateDir(
+  environment: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const configuredSessionDir = environment.WORK_AGENT_SESSION_DIR?.trim();
+  if (configuredSessionDir) return resolve(configuredSessionDir);
+  const socketPath = resolve(
+    optional(environment, "WORK_AGENT_SOCKET_PATH") ?? defaultSocketPath(environment),
+  );
+  const runtimeDir = environment.XDG_RUNTIME_DIR?.trim();
+  const baseDir =
+    platform !== "darwin" && runtimeDir && isInsideDir(socketPath, runtimeDir)
+      ? join(homedir(), ".local", "state", "work-agent")
+      : resolve(socketPath, "..");
+  return join(baseDir, "durable");
 }
 
 function loadInstructions(environment: NodeJS.ProcessEnv): string | undefined {
@@ -232,12 +262,13 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
   }
   if (agentBackend === "claude" || agentBackend === "codex") {
     throw new Error(
-      `WORK_AGENT_BACKEND=${agentBackend} has been retired; use WORK_AGENT_BACKEND=pi (or unset it) and configure your model provider in Pi (\`pi\` and /login)`,
+      `WORK_AGENT_BACKEND=${agentBackend} has been retired; use WORK_AGENT_BACKEND=pi (or unset it) and configure WORK_AGENT_PROVIDER (or run \`task login\` for openai-codex)`,
     );
   }
   if (agentBackend !== "pi") {
     throw new Error("WORK_AGENT_BACKEND must be pi");
   }
+  const modelSelection = resolveModelSelection(environment);
   if (agentMode !== "read-only" && agentMode !== "read-write") {
     throw new Error("WORK_AGENT_MODE must be read-only or read-write");
   }
@@ -305,6 +336,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     agentBackend,
     agentMode,
     agentCommandMode,
+    modelSelection,
     enableRepoFun,
     instructions: loadInstructions(environment),
     mcp,
@@ -372,6 +404,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     },
     configuredMaxConcurrentConversations,
     sessionDir: configuredSessionDir ? resolve(configuredSessionDir) : undefined,
+    durableStateDir: resolveDurableStateDir(environment),
     maxActiveSessions: positiveInteger(
       environment,
       "WORK_AGENT_MAX_ACTIVE_SESSIONS",

@@ -31,6 +31,10 @@ function config(): Config {
     agentBackend: "pi",
     agentMode: "read-only",
     agentCommandMode: "off",
+    modelSelection: {
+      model: { provider: "anthropic", modelId: "claude-sonnet-4-6" },
+      thinkingLevel: "medium",
+    },
     instructions: undefined,
     queueLimits: {
       timeoutMs: 300_000,
@@ -72,6 +76,7 @@ function config(): Config {
     },
     configuredMaxConcurrentConversations: 3,
     sessionDir: undefined,
+    durableStateDir: join(tmpdir(), `work-agent-application-${process.pid}`, "durable"),
     maxActiveSessions: 32,
     sessionIdleMs: 3_600_000,
     healthHost: "127.0.0.1",
@@ -406,12 +411,11 @@ describe("application startup", () => {
   test("fails closed before creating runtime resources when WORK_AGENT_CWD overlaps credentials or state", async () => {
     const root = mkdtempSync(join(tmpdir(), "work-agent-app-isolation-"));
     const fakeHome = join(root, "home");
-    const agentDirectory = join(root, "pi-agent");
     const safeWorkspace = join(root, "workspace");
     const codexDir = join(fakeHome, ".codex");
     const ghDir = join(fakeHome, ".config", "gh");
     const serviceEnvDir = join(fakeHome, ".config", "work-agent");
-    for (const dir of [fakeHome, agentDirectory, safeWorkspace, codexDir, ghDir, serviceEnvDir]) {
+    for (const dir of [fakeHome, safeWorkspace, codexDir, ghDir, serviceEnvDir]) {
       mkdirSync(dir, { recursive: true });
     }
 
@@ -439,7 +443,6 @@ describe("application startup", () => {
             { ...config(), ...overrides },
             {
               homeDirectory: fakeHome,
-              agentDirectory,
               environment: {},
               piReady,
               createBackend,
@@ -457,7 +460,6 @@ describe("application startup", () => {
         { ...config(), workspace: ghDir, github: undefined },
         {
           homeDirectory: fakeHome,
-          agentDirectory,
           environment: {},
           piReady: async () => "Pi ready",
           createBackend: () => backend(),

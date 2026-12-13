@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type AgentBackend, QueuedAgentBackend } from "../src/agent.ts";
-import { type AgentMode, defaultSocketPath, loadConfig } from "../src/config.ts";
+import {
+  type AgentMode,
+  defaultSocketPath,
+  loadConfig,
+  resolveDurableStateDir,
+} from "../src/config.ts";
 
 const workspace = join(process.cwd(), "test");
 const valid = {
@@ -37,6 +42,10 @@ describe("loadConfig", () => {
       agentBackend: "pi",
       agentMode: "read-only",
       agentCommandMode: "off",
+      modelSelection: {
+        model: { provider: "anthropic", modelId: "claude-sonnet-4-6" },
+        thinkingLevel: "medium",
+      },
       enableRepoFun: false,
       instructions: undefined,
       mcp: undefined,
@@ -82,6 +91,7 @@ describe("loadConfig", () => {
       },
       configuredMaxConcurrentConversations: 3,
       sessionDir: undefined,
+      durableStateDir: resolveDurableStateDir(valid),
       maxActiveSessions: 32,
       sessionIdleMs: 3_600_000,
       healthHost: "127.0.0.1",

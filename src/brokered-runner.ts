@@ -1,8 +1,8 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { formatSize, truncateHead } from "@earendil-works/pi-coding-agent";
 import { gitSeatbeltProfile } from "./seatbelt.ts";
+import { formatSize, truncateHead } from "./text-format.ts";
 
 export const COMMAND_TIMEOUT_MS = 10_000;
 export const MAX_CAPTURE_BYTES = 1024 * 1024;
