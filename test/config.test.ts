@@ -41,6 +41,7 @@ describe("loadConfig", () => {
       instructions: undefined,
       mcp: undefined,
       github: undefined,
+      escalation: undefined,
       queueLimits: {
         timeoutMs: 300_000,
         queueWaitMs: 600_000,

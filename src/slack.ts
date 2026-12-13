@@ -8,6 +8,7 @@ import type {
 } from "./agent.ts";
 import type { AutomationService } from "./automations.ts";
 import type { DmAuditConversationsPage, DmAuditMessagesPage, DmAuditQuery } from "./dm-audit.ts";
+import type { OperatorEscalationInput, OperatorEscalationReceipt } from "./escalation.ts";
 import { EventDeduplicator } from "./event-deduplicator.ts";
 import type { HealthState } from "./health.ts";
 import { type LogWriter, type RequestLogWriter, writeStructuredLog } from "./log.ts";
@@ -50,6 +51,12 @@ interface SlackAgentOptions {
   abuse?: AbuseGate;
   schedules?: ScheduleService;
   automations?: AutomationService;
+  escalateToOperator?: (
+    input: OperatorEscalationInput,
+    requesterId: string,
+    conversation: string,
+    signal?: AbortSignal,
+  ) => Promise<OperatorEscalationReceipt>;
   userDirectory?: SlackUserDirectory;
   maxOwnedChannelThreads?: number;
   fetch?: typeof fetch;
@@ -135,6 +142,7 @@ export class SlackAgent {
         readSlackThreadHistoryPage(this.inspectionDeps(), channel, threadTs, opts, signal),
       sendDirectMessage: (directMessage, requesterId, signal) =>
         this.sendDirectMessage(directMessage, requesterId, signal),
+      escalateToOperator: options.escalateToOperator,
       abuse: options.abuse,
       schedules: options.schedules,
       automations: options.automations,

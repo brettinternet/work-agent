@@ -293,6 +293,15 @@ Standard budgets fit normal engineering questions, and elevated ones are bounded
 
 Operators are exempt from content rules and can't be blocked. Blocks and grants are stored in `abuse-state.json` beside the control socket (on Linux with `XDG_RUNTIME_DIR`: `~/.local/state/work-agent/`), and a corrupt file stops startup rather than silently unblocking anyone. Abuse events are reason-coded (`duplicate`, `spam`, `high_budget`, `cooldown`, `blocked`, `tool_budget`, `research_budget`, `output_budget`) with user and conversation IDs only. They're logged once per dedupe window and kept in memory for `work-agent abuse list`. Prompts and file contents are never recorded.
 
+## Operator escalation
+
+Work Agent can forward service errors, automation hits, and urgent coworker escalations to the operator outside Slack through two independent, opt-in, strictly one-way transports:
+
+- **Tell CLI** (`WORK_AGENT_TELL_ENABLED=true`, optional `WORK_AGENT_TELL_EXECUTABLE`, `WORK_AGENT_TELL_DEFAULT_LEVEL`): runs `tell notify --level <level> --title <title> -` via argv-only exec with a bounded stdin body (1,000 chars, 10s timeout) and degrades cleanly if `tell` is absent.
+- **Personal agent Inbox** (`WORK_AGENT_INBOX_URL` + `WORK_AGENT_INBOX_TOKEN_FILE`): sends authenticated JSON events with deterministic `idempotency_key` to `POST /v1/events` (16 KiB body cap, 10s timeout). Only HTTPS or loopback/Tailscale HTTP endpoints are accepted, and the token file must be operator-owned (`chmod 600`) outside `WORK_AGENT_CWD`.
+
+All outbound payloads are secret-redacted and rate-limited per category. When at least one transport is enabled, the agent also gets the bounded, rate-limited `escalate_to_operator` tool (disable with `WORK_AGENT_ESCALATION_TOOL_ENABLED=false`). No personal-agent replies, memory, or Tell state are ever returned to Slack. Run `task doctor` to verify configuration and reachability.
+
 ## Health
 
 ```sh

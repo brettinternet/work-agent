@@ -37,6 +37,7 @@ export interface DirectMessageReceipt {
 }
 
 import type { AutomationActions } from "./automation-tool.ts";
+import type { OperatorEscalator } from "./escalation.ts";
 import { LOCAL_OPERATOR_ID } from "./local-protocol.ts";
 import type { ScheduleActions } from "./schedule-tool.ts";
 
@@ -48,6 +49,7 @@ export interface AgentConversationContext {
     signal?: AbortSignal,
   ): Promise<ThreadHistoryPage>;
   sendDirectMessage?(message: DirectMessage, signal?: AbortSignal): Promise<DirectMessageReceipt>;
+  escalateToOperator?: OperatorEscalator;
 }
 
 export interface AgentRequest {

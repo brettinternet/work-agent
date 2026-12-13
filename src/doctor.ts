@@ -20,6 +20,14 @@ import { WebClient } from "@slack/web-api";
 import { z } from "zod";
 import { type Config, loadConfig } from "./config.ts";
 import { isConversationStoreCorrupt } from "./conversation-store.ts";
+import {
+  checkInboxReadiness,
+  checkTellReadiness,
+  type InboxEscalationConfig,
+  type InboxReadinessResult,
+  type TellEscalationConfig,
+  type TellReadinessResult,
+} from "./escalation.ts";
 import { checkGithubReadiness } from "./github-client.ts";
 import type { ReadinessStatus } from "./health.ts";
 import {
@@ -58,6 +66,8 @@ interface DoctorDependencies {
   runningLocalSocket?: (path: string) => Promise<boolean>;
   piReady?: (workspace: string) => Promise<string>;
   githubReady?: () => Promise<string>;
+  tellReady?: (config: TellEscalationConfig) => Promise<TellReadinessResult>;
+  inboxReady?: (config: InboxEscalationConfig) => Promise<InboxReadinessResult>;
   homeDirectory?: string;
   agentDirectory?: string;
 }
@@ -153,6 +163,11 @@ export async function workspaceCredentialOverlap(
     ["WORK_AGENT_SESSION_DIR", sessionDirectory(config)],
     ["the local control socket directory", dirname(config.socketPath)],
     ["the service environment file", join(homeDirectory, ".config", "work-agent", "service.env")],
+    ...(config.escalation?.inbox
+      ? ([["WORK_AGENT_INBOX_TOKEN_FILE", config.escalation.inbox.tokenFile]] as Array<
+          [string, string]
+        >)
+      : []),
   ];
   for (const [label, path] of protectedPaths) {
     if (await workspaceContains(config.workspace, path)) return label;
@@ -647,6 +662,38 @@ export async function runDoctor(
       "Pi readiness",
       error instanceof Error ? error.message : "Pi readiness could not be checked",
     );
+  }
+
+  if (config.escalation?.tell?.enabled) {
+    try {
+      const tellResult = await (dependencies.tellReady ?? checkTellReadiness)(
+        config.escalation.tell,
+      );
+      diagnostic(diagnostics, tellResult.status, "Tell escalation", tellResult.message);
+    } catch {
+      diagnostic(
+        diagnostics,
+        "warning",
+        "Tell escalation",
+        "Tell CLI availability could not be checked",
+      );
+    }
+  }
+
+  if (config.escalation?.inbox) {
+    try {
+      const inboxResult = await (dependencies.inboxReady ?? checkInboxReadiness)(
+        config.escalation.inbox,
+      );
+      diagnostic(diagnostics, inboxResult.status, "Inbox escalation", inboxResult.message);
+    } catch {
+      diagnostic(
+        diagnostics,
+        "warning",
+        "Inbox escalation",
+        "Personal agent Inbox reachability could not be checked",
+      );
+    }
   }
 
   return { diagnostics, ok: diagnostics.every(({ status }) => status !== "fail") };

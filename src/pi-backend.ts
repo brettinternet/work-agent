@@ -36,6 +36,11 @@ import {
   type DirectMessageSender,
   slackDirectMessageTool,
 } from "./direct-message-tool.ts";
+import {
+  ESCALATE_TO_OPERATOR_TOOL,
+  type OperatorEscalator,
+  operatorEscalationTool,
+} from "./escalation.ts";
 import { GITHUB_PR_TOOL, type GitHubPrReader, githubPrTool } from "./github-pr-tool.ts";
 import { type DiscoveredMcpTool, type McpContextProvider, mcpContextTools } from "./mcp-context.ts";
 import { SCHEDULE_TOOL, type ScheduleActions, slackScheduleTool } from "./schedule-tool.ts";
@@ -58,6 +63,7 @@ const LOCAL_TOOLS = new Set([
   REPO_FUN_TOOL,
   THREAD_HISTORY_TOOL,
   DIRECT_MESSAGE_TOOL,
+  ESCALATE_TO_OPERATOR_TOOL,
   SCHEDULE_TOOL,
   AUTOMATION_TOOL,
 ]);
@@ -115,6 +121,7 @@ export interface PiBackendOptions {
   brokeredToolsOptions?: BrokeredToolsOptions;
   mcpProvider?: McpContextProvider;
   schedulesEnabled?: boolean;
+  escalationEnabled?: boolean;
   automationKinds?: readonly AutomationKind[];
   github?: GitHubPrAccess;
 }
@@ -227,6 +234,7 @@ interface PiResourceOptions {
   mcpCatalog?: readonly DiscoveredMcpTool[];
   threadHistoryReader?: ThreadHistoryReader;
   directMessageSender?: DirectMessageSender;
+  operatorEscalator?: OperatorEscalator;
   scheduleActions?: () => ScheduleActions;
   automationActions?: () => AutomationActions;
   automationKinds?: readonly AutomationKind[];
@@ -241,6 +249,7 @@ export function createPiResources(workspace: string, options: PiResourceOptions 
     ...(options.mcpCatalog?.map((tool) => tool.localName) ?? []),
     ...(options.threadHistoryReader ? [THREAD_HISTORY_TOOL] : []),
     ...(options.directMessageSender ? [DIRECT_MESSAGE_TOOL] : []),
+    ...(options.operatorEscalator ? [ESCALATE_TO_OPERATOR_TOOL] : []),
     ...(options.scheduleActions ? [SCHEDULE_TOOL] : []),
     ...(options.automationActions ? [AUTOMATION_TOOL] : []),
     ...(options.github ? [GITHUB_PR_TOOL] : []),
@@ -264,6 +273,7 @@ export function createPiResources(workspace: string, options: PiResourceOptions 
         : []),
       ...(options.threadHistoryReader ? [slackThreadHistoryTool(options.threadHistoryReader)] : []),
       ...(options.directMessageSender ? [slackDirectMessageTool(options.directMessageSender)] : []),
+      ...(options.operatorEscalator ? [operatorEscalationTool(options.operatorEscalator)] : []),
       ...(options.scheduleActions ? [slackScheduleTool(options.scheduleActions)] : []),
       ...(options.automationActions
         ? [slackAutomationTool(options.automationActions, options.automationKinds)]
@@ -509,6 +519,9 @@ export class PiBackend implements AgentBackend {
     const isDirectMessage = conversationId.startsWith("dm:");
     const schedulesEnabled =
       this.options.schedulesEnabled ?? Boolean(this.activeContexts.get(conversationId)?.schedules);
+    const escalationEnabled =
+      this.options.escalationEnabled ??
+      Boolean(this.activeContexts.get(conversationId)?.escalateToOperator);
     return createPiResources(this.workspace, {
       instructions: this.options.instructions,
       mode,
@@ -528,6 +541,13 @@ export class PiBackend implements AgentBackend {
         if (!send) throw new Error("Slack direct messages are unavailable for this request");
         return send(message, signal);
       },
+      operatorEscalator: escalationEnabled
+        ? (input, signal) => {
+            const escalate = this.activeContexts.get(conversationId)?.escalateToOperator;
+            if (!escalate) throw new Error("Operator escalation is unavailable for this request");
+            return escalate(input, signal);
+          }
+        : undefined,
       scheduleActions: schedulesEnabled
         ? () => {
             const actions = this.activeContexts.get(conversationId)?.schedules;

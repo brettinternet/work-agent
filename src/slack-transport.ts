@@ -18,6 +18,7 @@ import {
   type TurnBudget,
 } from "./agent.ts";
 import type { AutomationService } from "./automations.ts";
+import type { OperatorEscalationInput, OperatorEscalationReceipt } from "./escalation.ts";
 import type { HealthState } from "./health.ts";
 import { type LogWriter, writeStructuredLog } from "./log.ts";
 import { slackUserMentions } from "./messages.ts";
@@ -194,6 +195,7 @@ export function perRequestLimit(max: number, message: string): () => void {
 }
 
 const MAX_DIRECT_MESSAGES_PER_REQUEST = 5;
+const MAX_OPERATOR_ESCALATIONS_PER_REQUEST = 1;
 
 export interface SlackRequestContextDeps {
   operatorUserIds?: ReadonlySet<string>;
@@ -210,6 +212,12 @@ export interface SlackRequestContextDeps {
     requesterId?: string,
     signal?: AbortSignal,
   ) => Promise<DirectMessageReceipt>;
+  escalateToOperator?: (
+    input: OperatorEscalationInput,
+    requesterId: string,
+    conversation: string,
+    signal?: AbortSignal,
+  ) => Promise<OperatorEscalationReceipt>;
 }
 
 /** Requester-scoped tool actions for one agent request, each capped per request. */
@@ -226,6 +234,12 @@ export function buildSlackRequestContext(
     MAX_DIRECT_MESSAGES_PER_REQUEST,
     `At most ${MAX_DIRECT_MESSAGES_PER_REQUEST} direct messages can be sent per request`,
   );
+  const countEscalation = perRequestLimit(
+    MAX_OPERATOR_ESCALATIONS_PER_REQUEST,
+    `At most ${MAX_OPERATOR_ESCALATIONS_PER_REQUEST} operator escalation can be sent per request`,
+  );
+  const conversation = threadTs ? `${channel}:${threadTs}` : `dm:${channel}`;
+  const escalate = deps.escalateToOperator;
   return {
     ...(threadTs
       ? {
@@ -282,6 +296,14 @@ export function buildSlackRequestContext(
       countDirectMessage();
       return deps.sendDirectMessage(directMessage, requesterId, signal);
     },
+    ...(escalate
+      ? {
+          escalateToOperator: async (input: OperatorEscalationInput, signal?: AbortSignal) => {
+            countEscalation();
+            return escalate(input, requesterId, conversation, signal);
+          },
+        }
+      : {}),
   };
 }
 

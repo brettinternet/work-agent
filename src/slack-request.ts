@@ -13,6 +13,7 @@ import {
   type ThreadHistoryPage,
 } from "./agent.ts";
 import type { AutomationService } from "./automations.ts";
+import type { OperatorEscalationInput, OperatorEscalationReceipt } from "./escalation.ts";
 import { EventDeduplicator } from "./event-deduplicator.ts";
 import type { HealthState } from "./health.ts";
 import { type LogWriter, type RequestLogWriter, writeStructuredLog } from "./log.ts";
@@ -69,6 +70,12 @@ export interface SlackRequestPipelineDeps {
     requesterId?: string,
     signal?: AbortSignal,
   ) => Promise<DirectMessageReceipt>;
+  escalateToOperator?: (
+    input: OperatorEscalationInput,
+    requesterId: string,
+    conversation: string,
+    signal?: AbortSignal,
+  ) => Promise<OperatorEscalationReceipt>;
   abuse?: AbuseGate;
   schedules?: ScheduleService;
   automations?: AutomationService;
