@@ -4,9 +4,9 @@ title: Add host-enforced Tier-2 approval gate with SHA-256 binding and operator-
 status: draft
 priority: medium
 labels: [security, architecture]
-blocked_by: [SDB-80]
+blocked_by: [SDB-88]
 created: 2026-12-13T17:36:25Z
-updated: 2026-12-13T17:36:25Z
+updated: 2026-12-13T18:41:17Z
 ---
 
 work-agent currently stays safe by keeping capabilities read-only or tightly bounded. If future features add side-effecting write actions (posting GitHub PR review comments, creating/updating Linear issues, sending coworker DMs on request, or launching Herdr coding agents), prompt instructions alone cannot protect against indirect prompt injection from Slack threads, PR diffs, or Linear tickets.
