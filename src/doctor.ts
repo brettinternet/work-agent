@@ -25,6 +25,7 @@ import {
 } from "./local-protocol.ts";
 import { McpContextProvider } from "./mcp-context.ts";
 import { checkModelReadiness } from "./models.ts";
+import { inspectAppDatabase } from "./storage/app-db.ts";
 
 export type DoctorStatus = "pass" | "fail" | "warning";
 
@@ -422,6 +423,9 @@ export async function runDoctor(
       "WORK_AGENT_SESSION_DIR must be a creatable, writable, non-symlink directory",
     );
   }
+
+  const appDbHealth = await inspectAppDatabase(config.durableStateDir);
+  diagnostic(diagnostics, appDbHealth.status, "App database", appDbHealth.message);
 
   try {
     const available = await (dependencies.portAvailable ?? isPortAvailable)(

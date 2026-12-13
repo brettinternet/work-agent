@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventDeduplicator } from "../src/event-deduplicator.ts";
-import type { StructuredLog } from "../src/log.ts";
+import { openAppDatabase } from "../src/storage/app-db.ts";
 
 describe("EventDeduplicator", () => {
   test("accepts new IDs and rejects a duplicate ID", () => {
@@ -35,18 +35,30 @@ describe("EventDeduplicator", () => {
 
   test("restores unexpired IDs from persistent state", () => {
     const directory = mkdtempSync(join(tmpdir(), "work-agent-deduplicator-"));
-    const statePath = join(directory, "state.json");
+    const dbPath = join(directory, "app.sqlite");
     const now = Date.now();
     try {
-      const first = new EventDeduplicator({ statePath });
-      expect(first.accept(["event:one"], now)).toBe(true);
+      const db1 = openAppDatabase(dbPath);
+      try {
+        const first = new EventDeduplicator({ db: db1, scope: "slack-denials" });
+        expect(first.accept(["event:one"], now)).toBe(true);
+      } finally {
+        db1.close();
+      }
 
-      const restarted = new EventDeduplicator({ statePath });
-      expect(restarted.accept(["event:one"], now + 1)).toBe(false);
-      expect(JSON.parse(readFileSync(statePath, "utf8"))).toEqual({
-        version: 1,
-        expirations: [{ id: "event:one", expiresAt: now + 10 * 60_000 }],
-      });
+      const db2 = openAppDatabase(dbPath);
+      try {
+        const restarted = new EventDeduplicator({ db: db2, scope: "slack-denials" });
+        expect(restarted.accept(["event:one"], now + 1)).toBe(false);
+        const rows = db2
+          .prepare(
+            "SELECT event_id, expires_at FROM event_deduplicator WHERE scope = 'slack-denials'",
+          )
+          .all();
+        expect(rows).toEqual([{ event_id: "event:one", expires_at: now + 10 * 60_000 }]);
+      } finally {
+        db2.close();
+      }
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -54,36 +66,24 @@ describe("EventDeduplicator", () => {
 
   test("does not restore expired IDs from persistent state", () => {
     const directory = mkdtempSync(join(tmpdir(), "work-agent-deduplicator-"));
-    const statePath = join(directory, "state.json");
+    const dbPath = join(directory, "app.sqlite");
     const now = Date.now();
     try {
-      const first = new EventDeduplicator({ ttlMs: 1, statePath });
-      expect(first.accept(["event:one"], now)).toBe(true);
+      const db1 = openAppDatabase(dbPath);
+      try {
+        const first = new EventDeduplicator({ ttlMs: 1, db: db1 });
+        expect(first.accept(["event:one"], now)).toBe(true);
+      } finally {
+        db1.close();
+      }
 
-      const restarted = new EventDeduplicator({ ttlMs: 1, statePath });
-      expect(restarted.accept(["event:one"], now + 1)).toBe(true);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  });
-
-  test("quarantines corrupt persisted state and emits an operator_error log", () => {
-    const directory = mkdtempSync(join(tmpdir(), "work-agent-deduplicator-"));
-    const statePath = join(directory, "state.json");
-    const logs: StructuredLog[] = [];
-    try {
-      writeFileSync(statePath, "{corrupt");
-      const events = new EventDeduplicator({ statePath, log: (entry) => logs.push(entry) });
-      expect(events.accept(["event:fresh"])).toBe(true);
-      expect(readdirSync(directory).some((name) => name.includes(".corrupt-"))).toBe(true);
-      expect(logs).toEqual([
-        expect.objectContaining({
-          event: "operator_error",
-          component: "slack",
-          error_type: "CorruptEventDeduplicatorStore",
-          moved_to: expect.stringContaining(".corrupt-"),
-        }),
-      ]);
+      const db2 = openAppDatabase(dbPath);
+      try {
+        const restarted = new EventDeduplicator({ ttlMs: 1, db: db2 });
+        expect(restarted.accept(["event:one"], now + 1)).toBe(true);
+      } finally {
+        db2.close();
+      }
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

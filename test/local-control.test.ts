@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { lstat, mkdtemp, rm } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
@@ -400,7 +401,7 @@ describe("local conversation control", () => {
 
   test("manages persisted schedules from the local socket without attaching", async () => {
     const path = await socketPath();
-    const schedules = new ScheduleService(join(dirname(path), "schedules.json"), async () => {});
+    const schedules = new ScheduleService(new Database(":memory:"), async () => {});
     const { coordinator } = fixture();
     const server = new LocalControlServer({ socketPath: path, coordinator, schedules });
     await server.start();
@@ -424,7 +425,7 @@ describe("local conversation control", () => {
   test("manages persisted automations from the local socket without attaching", async () => {
     const path = await socketPath();
     const automations = new AutomationService(
-      join(dirname(path), "automations.json"),
+      new Database(":memory:"),
       {
         "linear-issue": {
           fields: ["status"],

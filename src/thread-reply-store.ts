@@ -1,5 +1,6 @@
-import { JsonStateStore } from "./json-file.ts";
+import type { Database } from "bun:sqlite";
 import type { LogWriter } from "./log.ts";
+import { migrateAppDatabase } from "./storage/app-db.ts";
 
 const REPLY_WINDOW_MS = 24 * 60 * 60 * 1_000;
 const MAX_PENDING_THREADS = 500;
@@ -9,64 +10,36 @@ interface PendingReply {
   expiresAt: number;
 }
 
-interface StoredThreadReplies {
-  pending: unknown[];
-  owners?: unknown[];
+interface ThreadReplyRow {
+  kind: "pending" | "owner";
+  thread_id: string;
+  user_id: string;
+  expires_at: number;
 }
 
 /** Persists the one respondent expected in each bot-owned thread. Expired turns are never accepted. */
 export class ThreadReplyStore {
   private readonly pending = new Map<string, PendingReply>();
   private readonly owners = new Map<string, PendingReply>();
-  private readonly store: JsonStateStore<StoredThreadReplies> | undefined;
 
   constructor(
-    path?: string,
+    private readonly db?: Database,
     private readonly now: () => number = Date.now,
-    log?: LogWriter,
+    _log?: LogWriter,
   ) {
-    this.store = path
-      ? new JsonStateStore<StoredThreadReplies>({
-          path,
-          onCorrupt: "quarantine",
-          component: "slack",
-          errorType: "CorruptThreadReplyStore",
-          corruptMessage: "Thread reply store unreadable; moved aside",
-          log,
-          parse: (raw) => {
-            if (
-              !raw ||
-              typeof raw !== "object" ||
-              !Array.isArray((raw as { pending?: unknown }).pending)
-            ) {
-              throw new Error("Invalid pending thread replies");
-            }
-            return raw as StoredThreadReplies;
-          },
-        })
-      : undefined;
-    const state = this.store?.load();
-    if (!state) return;
-    this.loadEntries(state.pending, this.pending);
-    this.loadEntries(state.owners ?? [], this.owners);
-  }
-
-  private loadEntries(entries: unknown[], target: Map<string, PendingReply>): void {
-    if (!Array.isArray(entries)) return;
-    for (const entry of entries) {
-      if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string") continue;
-      const reply: unknown = entry[1];
-      if (
-        reply &&
-        typeof reply === "object" &&
-        "userId" in reply &&
-        typeof reply.userId === "string" &&
-        "expiresAt" in reply &&
-        typeof reply.expiresAt === "number" &&
-        Number.isFinite(reply.expiresAt) &&
-        reply.expiresAt > this.now()
+    if (!this.db) return;
+    migrateAppDatabase(this.db, this.now);
+    const rows = this.db
+      .prepare(
+        `SELECT kind, thread_id, user_id, expires_at
+         FROM thread_replies
+         WHERE expires_at > ?
+         ORDER BY seq ASC`,
       )
-        target.set(entry[0], { userId: reply.userId, expiresAt: reply.expiresAt });
+      .all(this.now()) as ThreadReplyRow[];
+    for (const row of rows) {
+      const target = row.kind === "owner" ? this.owners : this.pending;
+      target.set(row.thread_id, { userId: row.user_id, expiresAt: row.expires_at });
     }
   }
 
@@ -111,11 +84,32 @@ export class ThreadReplyStore {
   }
 
   private save(): void {
-    if (!this.store) return;
+    if (!this.db) return;
     try {
-      this.store.save({ pending: [...this.pending], owners: [...this.owners] });
+      const clear = this.db.prepare("DELETE FROM thread_replies");
+      const insert = this.db.prepare(
+        "INSERT INTO thread_replies (kind, thread_id, user_id, expires_at, seq) VALUES (?, ?, ?, ?, ?)",
+      );
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        clear.run();
+        let seq = 1;
+        for (const [thread, reply] of this.pending) {
+          insert.run("pending", thread, reply.userId, reply.expiresAt, seq++);
+        }
+        seq = 1;
+        for (const [thread, owner] of this.owners) {
+          insert.run("owner", thread, owner.userId, owner.expiresAt, seq++);
+        }
+        this.db.exec("COMMIT");
+      } catch (error) {
+        try {
+          this.db.exec("ROLLBACK");
+        } catch {}
+        throw error;
+      }
     } catch {
-      // Keep routing in memory if the state directory temporarily becomes unavailable.
+      // Keep routing in memory if the database temporarily becomes unavailable.
     }
   }
 }

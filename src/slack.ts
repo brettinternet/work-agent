@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { App, LogLevel, SocketModeReceiver } from "@slack/bolt";
 import type { AbuseGate } from "./abuse-gate.ts";
 import type {
@@ -69,8 +70,7 @@ interface SlackAgentOptions {
   operatorError?: (message: string, context: { requestId: string; errorType: string }) => void;
   health?: HealthState;
   random?: () => number;
-  denialStatePath?: string;
-  threadReplyStatePath?: string;
+  appDb?: Database;
   catchUp?: SlackCatchUpConfig;
 }
 
@@ -107,14 +107,11 @@ export class SlackAgent {
       operatorError: options.operatorError,
     });
     this.denials = new EventDeduplicator({
-      statePath: options.denialStatePath,
+      db: options.appDb,
+      scope: "slack-denials",
       log: options.operatorLog,
     });
-    this.threadReplies = new ThreadReplyStore(
-      options.threadReplyStatePath,
-      undefined,
-      options.operatorLog,
-    );
+    this.threadReplies = new ThreadReplyStore(options.appDb, undefined, options.operatorLog);
     this.receiver = new SocketModeReceiver({ appToken: options.appToken });
     this.receiver.client.on("connecting", () => options.health?.setSlackConnection("connecting"));
     this.receiver.client.on("connected", () => options.health?.setSlackConnection("connected"));
