@@ -48,7 +48,7 @@ Select the provider, model, and thinking level with `WORK_AGENT_PROVIDER` (`anth
 | read-only  | `read`, `grep`, `find`, `ls`                             |
 | read-write | adds `edit`, `write` (one active conversation at a time) |
 
-Pi supports text and image attachments, runs on macOS and Linux containers, and exposes request-scoped bot tools (thread history, DMs, schedules, watches, GitHub PRs, brokered commands, and MCP context) directly in-process.
+Pi supports text and image attachments, runs on macOS and Linux containers, and exposes request-scoped bot tools (thread history, DMs, schedules, watches, GitHub PRs, brokered commands, and MCP context) directly in-process. By default (`WORK_AGENT_LAZY_TOOLS=true`), conversations start with only the core workspace/Git/thread-history toolset plus `enable_tools`, lazy-loading optional domain groups (`git_insights`, `system`, `github`, `schedules`, `automations`, `direct_message`, `escalation`) and per-server MCP groups (`mcp_<server>`) on demand. Set `WORK_AGENT_LAZY_TOOLS=false` to expose all configured tools upfront.
 
 ## Using it in Slack
 

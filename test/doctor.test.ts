@@ -61,7 +61,7 @@ describe("runDoctor", () => {
     expect(result.diagnostics).toContainEqual({
       status: "pass",
       check: "Pi resources",
-      message: `State directory: ${valid.WORK_AGENT_SESSION_DIR}. ${PI_RESOURCE_POLICY_DESCRIPTION}; brokered commands are off`,
+      message: `State directory: ${valid.WORK_AGENT_SESSION_DIR}. ${PI_RESOURCE_POLICY_DESCRIPTION}; brokered commands are off; lazy tool groups are enabled`,
     });
   });
 

@@ -130,6 +130,7 @@ async function defaultBackend(
     stateDir: config.durableStateDir,
     modelSelection: config.modelSelection,
     commandMode: config.agentCommandMode,
+    lazyTools: config.lazyTools,
     brokeredToolsOptions: {
       identityResolver: new GitSlackIdentityResolver(
         options?.userDirectory ?? new SlackUserDirectory({ botToken: config.slackBotToken }),

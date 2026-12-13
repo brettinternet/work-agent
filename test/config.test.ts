@@ -47,6 +47,7 @@ describe("loadConfig", () => {
         thinkingLevel: "medium",
       },
       enableRepoFun: false,
+      lazyTools: true,
       instructions: undefined,
       mcp: undefined,
       github: undefined,
@@ -118,6 +119,7 @@ describe("loadConfig", () => {
       WORK_AGENT_HEALTH_PORT: "4321",
       WORK_AGENT_SOCKET_PATH: "/tmp/work-agent-control.sock",
       WORK_AGENT_ENABLE_REPO_FUN: "true",
+      WORK_AGENT_LAZY_TOOLS: "false",
     });
 
     expect(config.allowedUserIds).toEqual(new Set(["U0123", "U0789"]));
@@ -126,8 +128,12 @@ describe("loadConfig", () => {
     expect(config.agentMode).toBe("read-write");
     expect(config.agentCommandMode).toBe("brokered");
     expect(config.enableRepoFun).toBe(true);
+    expect(config.lazyTools).toBe(false);
     expect(() => loadConfig({ ...valid, WORK_AGENT_ENABLE_REPO_FUN: "maybe" })).toThrow(
       "WORK_AGENT_ENABLE_REPO_FUN must be true or false",
+    );
+    expect(() => loadConfig({ ...valid, WORK_AGENT_LAZY_TOOLS: "maybe" })).toThrow(
+      "WORK_AGENT_LAZY_TOOLS must be true or false",
     );
     expect(config).toMatchObject({
       sessionDir: "/tmp/slack-agent-sessions",

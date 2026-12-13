@@ -35,6 +35,7 @@ function config(): Config {
       model: { provider: "anthropic", modelId: "claude-sonnet-4-6" },
       thinkingLevel: "medium",
     },
+    lazyTools: true,
     instructions: undefined,
     queueLimits: {
       timeoutMs: 300_000,
