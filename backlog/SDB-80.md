@@ -1,12 +1,12 @@
 ---
 id: SDB-80
 title: Migrate remaining flat-file runtime stores to app.sqlite
-status: todo
+status: in-progress
 priority: high
 labels: [storage, reliability]
 blocked_by: [SDB-88]
 created: 2026-12-13T17:36:25Z
-updated: 2026-12-13T18:41:16Z
+updated: 2026-12-13T19:19:29Z
 ---
 
 After SDB-88 introduces owner.sqlite, session.sqlite (pi-durable conversations), and the shared app.sqlite database, remaining operational state still lives across separate JSON flat files (schedules, automations, event-deduplicator, thread-replies, slack-catch-up, abuse-gate) managed by src/json-file.ts.
