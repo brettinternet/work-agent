@@ -44,6 +44,12 @@ import { buildAgentModels, type ModelSelection, resolveModelSelection } from "./
 import { SCHEDULE_TOOL, slackScheduleTool } from "./schedule-tool.ts";
 import { type OwnedStore, openStore } from "./storage/store.ts";
 import { slackThreadHistoryTool, THREAD_HISTORY_TOOL } from "./thread-history-tool.ts";
+import {
+  buildToolCatalog,
+  ENABLE_TOOLS_TOOL,
+  type ToolCatalog,
+  toolGroupsExtension,
+} from "./tool-groups.ts";
 import { workspacePolicy } from "./workspace-policy.ts";
 
 const READ_ONLY_TOOLS = ["read", "grep", "find", "ls"];
@@ -62,6 +68,7 @@ const LOCAL_TOOLS = new Set([
   ESCALATE_TO_OPERATOR_TOOL,
   SCHEDULE_TOOL,
   AUTOMATION_TOOL,
+  ENABLE_TOOLS_TOOL,
 ]);
 
 export const PI_RESOURCE_POLICY_DESCRIPTION =
@@ -102,6 +109,7 @@ export interface DurableBackendOptions {
   escalationEnabled?: boolean;
   automationKinds?: readonly AutomationKind[];
   github?: GitHubPrAccess;
+  lazyTools?: boolean;
 }
 
 export class AgentResponseError extends Error {
@@ -200,6 +208,8 @@ export class DurableAgentBackend implements AgentBackend {
   private readonly thinkingLevel: ModelThinkingLevel;
   private readonly instructions?: string;
   private readonly threadHistoryExtension: Extension<ToolRegistration<any, any>>;
+  private readonly coreTools?: readonly ToolRegistration<any, any>[];
+  private readonly catalog: ToolCatalog;
   private readonly ownedAppDb: boolean;
   private closed = false;
   private closePromise?: Promise<void>;
@@ -215,6 +225,8 @@ export class DurableAgentBackend implements AgentBackend {
     instructions: string | undefined,
     now: () => number,
     threadHistoryExtension: Extension<ToolRegistration<any, any>>,
+    catalog: ToolCatalog,
+    coreTools: readonly ToolRegistration<any, any>[] | undefined,
   ) {
     this.ownedAppDb = ownedAppDb;
     this.model = modelSelection.model;
@@ -222,6 +234,8 @@ export class DurableAgentBackend implements AgentBackend {
     this.instructions = instructions;
     this.now = now;
     this.threadHistoryExtension = threadHistoryExtension;
+    this.catalog = catalog;
+    this.coreTools = coreTools;
     initConversationTable(this.appDb);
   }
 
@@ -308,6 +322,7 @@ export class DurableAgentBackend implements AgentBackend {
     const mcpCatalog = options.mcpProvider ? await options.mcpProvider.catalog() : undefined;
     const schedulesEnabled = options.schedulesEnabled ?? true;
     const escalationEnabled = Boolean(options.escalationEnabled);
+    const lazyTools = options.lazyTools ?? true;
 
     const contextToolNames = [
       ...(mcpCatalog?.map((tool) => tool.localName) ?? []),
@@ -317,10 +332,12 @@ export class DurableAgentBackend implements AgentBackend {
       ...(escalationEnabled ? [ESCALATE_TO_OPERATOR_TOOL] : []),
       ...(options.automationKinds?.length ? [AUTOMATION_TOOL] : []),
       ...(options.github ? [GITHUB_PR_TOOL] : []),
+      ...(lazyTools ? [ENABLE_TOOLS_TOOL] : []),
     ];
     const allowedTools = toolsForMode(mode, commandMode, contextToolNames, {
       enableRepoFun: options.brokeredToolsOptions?.enableRepoFun,
     });
+    const toolCatalog = buildToolCatalog(allowedTools, mcpCatalog ?? []);
 
     // Active-turn lookup table shared with tool closures, populated after construction.
     let activeTurnsRef: Map<ConversationId, ActiveTurnState> | undefined;
@@ -424,6 +441,18 @@ export class DurableAgentBackend implements AgentBackend {
     if (options.github) {
       registry.install(githubPrTool(options.github.reader, options.github.repos));
     }
+    if (lazyTools) {
+      registry.install(toolGroupsExtension(toolCatalog));
+    }
+
+    const coreToolSet = new Set(toolCatalog.coreTools);
+    const coreTools = lazyTools
+      ? registry
+          .snapshot()
+          .tools()
+          .map((entry) => entry.tool)
+          .filter((tool) => coreToolSet.has(tool.name))
+      : undefined;
 
     const harness = await Harness.open(
       storage,
@@ -452,6 +481,8 @@ export class DurableAgentBackend implements AgentBackend {
       options.instructions,
       now,
       threadHistoryExtension,
+      toolCatalog,
+      coreTools,
     );
     activeTurnsRef = backend.activeTurns;
     return backend;
@@ -460,6 +491,11 @@ export class DurableAgentBackend implements AgentBackend {
   /** Exposed for tests and diagnostics to inspect the underlying durable Harness. */
   get durableHarness(): Harness {
     return this.harness;
+  }
+
+  /** Exposed for tests and diagnostics to inspect the resolved lazy tool-group catalog. */
+  get toolCatalog(): ToolCatalog {
+    return this.catalog;
   }
 
   /** Exposed for tests to inspect the owned store when opened via `DurableAgentBackend.open`. */
@@ -728,6 +764,11 @@ export class DurableAgentBackend implements AgentBackend {
 
   private async createDurableConversation(conversationKey: string): Promise<Conversation> {
     const isDirectMessage = conversationKey.startsWith("dm:");
+    const initialTools = this.coreTools
+      ? isDirectMessage
+        ? this.coreTools.filter((tool) => tool.name !== THREAD_HISTORY_TOOL)
+        : this.coreTools
+      : undefined;
     return this.harness.createConversation(
       {
         ownership: { kind: "ownerless" },
@@ -737,6 +778,7 @@ export class DurableAgentBackend implements AgentBackend {
           cwd: this.workspace,
           ...(this.instructions ? { instructions: this.instructions } : {}),
           ...(isDirectMessage ? { extensions: { remove: [this.threadHistoryExtension] } } : {}),
+          ...(initialTools ? { tools: initialTools } : {}),
         },
       },
       backgroundContext,

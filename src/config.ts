@@ -28,6 +28,7 @@ export interface Config {
   agentCommandMode: AgentCommandMode;
   modelSelection: ModelSelection;
   enableRepoFun?: boolean;
+  lazyTools: boolean;
   instructions?: string;
   mcp?: { path: string; config: McpConfig };
   github?: { repos: string[] };
@@ -237,6 +238,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
   const agentMode = environment.WORK_AGENT_MODE?.trim() || "read-only";
   const agentCommandMode = environment.WORK_AGENT_COMMAND_MODE?.trim() || "off";
   const enableRepoFun = optionalBoolean(environment, "WORK_AGENT_ENABLE_REPO_FUN", false);
+  const lazyTools = optionalBoolean(environment, "WORK_AGENT_LAZY_TOOLS", true);
   const configuredSessionDir = environment.WORK_AGENT_SESSION_DIR?.trim();
   const socketPath =
     optional(environment, "WORK_AGENT_SOCKET_PATH") ?? defaultSocketPath(environment);
@@ -338,6 +340,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     agentCommandMode,
     modelSelection,
     enableRepoFun,
+    lazyTools,
     instructions: loadInstructions(environment),
     mcp,
     github,

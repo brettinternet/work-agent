@@ -537,6 +537,7 @@ describe("Secret redaction, per-category rate limiting, and one-way boundary", (
       models,
       {
         escalationEnabled: true,
+        lazyTools: false,
         modelSelection: {
           model: { provider: faux.provider.id, modelId: faux.provider.getModels()[0]!.id },
           thinkingLevel: "off",

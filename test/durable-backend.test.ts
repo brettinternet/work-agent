@@ -134,7 +134,7 @@ describe("DurableAgentBackend", () => {
       workspace,
       new MemoryStorage(),
       setup.models,
-      { modelSelection: setup.selection },
+      { modelSelection: setup.selection, lazyTools: false },
     );
 
     const bothEntered = Promise.withResolvers<void>();

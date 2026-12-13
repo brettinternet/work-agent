@@ -557,7 +557,7 @@ export async function runDoctor(
     diagnostics,
     "pass",
     "Pi resources",
-    `State directory: ${config.durableStateDir}. ${PI_RESOURCE_POLICY_DESCRIPTION}; brokered commands are ${config.agentCommandMode}`,
+    `State directory: ${config.durableStateDir}. ${PI_RESOURCE_POLICY_DESCRIPTION}; brokered commands are ${config.agentCommandMode}; lazy tool groups are ${config.lazyTools ? "enabled" : "disabled"}`,
   );
 
   try {
