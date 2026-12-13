@@ -9,7 +9,7 @@ created: 2026-12-13T17:36:25Z
 updated: 2026-12-13T18:41:19Z
 ---
 
-Two focused utility tools from ../agent (src/logs.ts and src/web/tools.ts) useful for self-diagnosis and reading pasted documentation links in Slack, kept strictly guarded:
+Two focused utility tools from ../agent (src/logs.ts and src/web/tools.ts) useful for self-diagnosis and reading pasted documentation links in Slack, registered via pi-durable defineTool (SDB-88) and kept strictly guarded:
 
 1. Operator-only redacted agent_logs tool:
 
@@ -23,7 +23,7 @@ Two focused utility tools from ../agent (src/logs.ts and src/web/tools.ts) usefu
 - Resolves DNS before connecting and blocks loopback, RFC1918, link-local/cloud-metadata (169.254.0.0/16), CGNAT/Tailscale (100.64.0.0/10), multicast, and IPv6 private/ULA addresses on both the initial request and every redirect hop (max 3 redirects, 256 KiB download cap, 20s timeout).
 - Strips boilerplate/extracts readable text and wraps output inside untrusted external-content demarcation tags.
 
-Affected files: src/agent-logs.ts, src/web-fetch.ts, src/config.ts, src/capability-bridge.ts, src/doctor.ts, test/agent-logs.test.ts, test/web-fetch.test.ts, README.md.
+Affected files: src/agent-logs.ts, src/web-fetch.ts, src/config.ts, src/durable-backend.ts, src/doctor.ts, test/agent-logs.test.ts, test/web-fetch.test.ts, README.md.
 
 ## Acceptance criteria
 
