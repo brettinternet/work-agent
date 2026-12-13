@@ -1,11 +1,11 @@
 ---
 id: SDB-87
 title: Retire Claude Code and Codex CLI backends and internal MCP capability bridge
-status: todo
+status: in-progress
 priority: high
 labels: [architecture, cleanup]
 created: 2026-12-13T18:40:28Z
-updated: 2026-12-13T18:40:28Z
+updated: 2026-12-13T18:47:49Z
 ---
 
 Supporting Claude Code CLI and Codex CLI alongside Pi requires ~2,000+ lines of process supervision, JSONL streaming, CLI Seatbelt profiles, and an ephemeral per-turn internal MCP capability bridge (src/capability-bridge.ts) just to tunnel requester-scoped tools into external CLI processes.
