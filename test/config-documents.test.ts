@@ -23,8 +23,6 @@ describe("configuration documents", () => {
             "test/seatbelt.test.ts",
             "test/workspace-policy.test.ts",
             "test/sensitive-paths.test.ts",
-            "test/codex-backend.test.ts",
-            "test/claude-backend.test.ts",
             "test/brokered-commands.test.ts",
           ].join(" "),
         },

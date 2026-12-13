@@ -10,18 +10,14 @@ import {
   type QueueSnapshot,
 } from "./agent.ts";
 import { AutomationService } from "./automations.ts";
-import { BACKENDS } from "./backend-table.ts";
 import type { Config } from "./config.ts";
 import { ConversationCoordinator } from "./conversation-coordinator.ts";
 import type { DmAuditConversationsPage, DmAuditMessagesPage, DmAuditQuery } from "./dm-audit.ts";
-import {
-  checkClaudeReadiness,
-  checkCodexReadiness,
-  checkPiReadiness,
-  workspaceCredentialOverlap,
-} from "./doctor.ts";
+import { checkBackendReadiness, workspaceCredentialOverlap } from "./doctor.ts";
+import { GitSlackIdentityResolver } from "./git-slack-identities.ts";
 import { githubSources } from "./github-automation-source.ts";
-import { checkGithubReadiness, githubCliClient, githubJsonLookup } from "./github-client.ts";
+import { githubCliClient, githubJsonLookup } from "./github-client.ts";
+import { githubPrReader } from "./github-pr-tool.ts";
 import { HealthState, startHealthServer } from "./health.ts";
 import { linearIssueSource } from "./linear-automation-source.ts";
 import { LocalControlServer } from "./local-control.ts";
@@ -29,6 +25,7 @@ import { LOCAL_OPERATOR_ID } from "./local-protocol.ts";
 import { type LogWriter, writeStructuredLog } from "./log.ts";
 import { type McpConfig, McpContextProvider } from "./mcp-context.ts";
 import { findPeople, type PersonMatch } from "./people-lookup.ts";
+import { PiBackend } from "./pi-backend.ts";
 import { ScheduleService } from "./schedules.ts";
 import { SlackAgent } from "./slack.ts";
 import {
@@ -65,8 +62,6 @@ interface ApplicationDependencies {
   log?: LogWriter;
   loadUsers?: () => Promise<SlackDirectoryUser[]>;
   piReady?: (workspace: string) => Promise<string>;
-  codexReady?: (config: Config) => Promise<string>;
-  claudeReady?: (config: Config) => Promise<string>;
   githubReady?: () => Promise<string>;
   homeDirectory?: string;
   agentDirectory?: string;
@@ -118,9 +113,32 @@ function defaultBackend(
   options?: { userDirectory?: SlackUserDirectory },
 ): RuntimeBackend {
   return new QueuedAgentBackend(
-    BACKENDS[config.agentBackend].create(config, {
-      mcpProvider,
-      userDirectory: options?.userDirectory,
+    new PiBackend(config.workspace, {
+      mode: config.agentMode,
+      instructions: config.instructions,
+      sessionDir: config.sessionDir,
+      maxActiveSessions: config.maxActiveSessions,
+      sessionIdleMs: config.sessionIdleMs,
+      commandMode: config.agentCommandMode,
+      brokeredToolsOptions: {
+        identityResolver: new GitSlackIdentityResolver(
+          options?.userDirectory ?? new SlackUserDirectory({ botToken: config.slackBotToken }),
+        ),
+        enableRepoFun: config.enableRepoFun,
+      },
+      schedulesEnabled: true,
+      mcpProvider:
+        mcpProvider ?? (config.mcp ? new McpContextProvider(config.mcp.config) : undefined),
+      automationKinds: [
+        ...(config.mcp?.config.servers.linear?.allowedTools.get_issue
+          ? ["linear-issue" as const]
+          : []),
+        ...(config.github ? ["github-pr" as const, "github-issue" as const] : []),
+      ],
+      github: config.github && {
+        reader: githubPrReader(githubCliClient(), config.github.repos),
+        repos: config.github.repos,
+      },
     }),
     config.queueLimits,
   );
@@ -196,11 +214,9 @@ export async function startApplication(
     : undefined;
 
   try {
-    await BACKENDS[config.agentBackend].checkReady(config, {
-      pi: dependencies.piReady ?? checkPiReadiness,
-      codex: dependencies.codexReady ?? checkCodexReadiness,
-      claude: dependencies.claudeReady ?? checkClaudeReadiness,
-      github: dependencies.githubReady ?? checkGithubReadiness,
+    await checkBackendReadiness(config, {
+      pi: dependencies.piReady,
+      github: dependencies.githubReady,
       mcpProvider,
     });
   } catch (error) {

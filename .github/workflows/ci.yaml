@@ -26,4 +26,4 @@ jobs:
         with:
           cache: true
       - run: bun install --frozen-lockfile
-      - run: bun test test/seatbelt.test.ts test/workspace-policy.test.ts test/sensitive-paths.test.ts test/codex-backend.test.ts test/claude-backend.test.ts test/brokered-commands.test.ts
+      - run: bun test test/seatbelt.test.ts test/workspace-policy.test.ts test/sensitive-paths.test.ts test/brokered-commands.test.ts

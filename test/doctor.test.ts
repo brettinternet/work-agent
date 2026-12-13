@@ -4,10 +4,7 @@ import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { loadConfig } from "../src/config.ts";
 import {
-  checkClaudeReadiness,
-  checkCodexReadiness,
   isPortAvailable,
   probeRunningHealthServer,
   probeRunningLocalSocket,
@@ -15,7 +12,6 @@ import {
 } from "../src/doctor.ts";
 import { HealthState, type ReadinessStatus, startHealthServer } from "../src/health.ts";
 import { LOCAL_PROTOCOL_VERSION } from "../src/local-protocol.ts";
-import { backendServiceDir } from "../src/seatbelt.ts";
 
 const workspace = join(process.cwd(), "test");
 const valid = {
@@ -35,8 +31,6 @@ function dependencies() {
     socketAvailable: mock(async () => true),
     runningLocalSocket: mock(async () => false),
     piReady: mock(async () => "Pi model test/model is available"),
-    codexReady: mock(async () => "Codex CLI is ready"),
-    claudeReady: mock(async () => "Claude Code is ready"),
   };
 }
 
@@ -118,14 +112,6 @@ describe("runDoctor", () => {
       [
         "WORK_AGENT_SESSION_DIR",
         { WORK_AGENT_CWD: workspace, WORK_AGENT_SESSION_DIR: join(workspace, "sessions") },
-      ],
-      [
-        "WORK_AGENT_CODEX_HOME",
-        { WORK_AGENT_CWD: workspace, WORK_AGENT_CODEX_HOME: join(workspace, "codex") },
-      ],
-      [
-        "WORK_AGENT_CLAUDE_HOME",
-        { WORK_AGENT_CWD: workspace, WORK_AGENT_CLAUDE_HOME: join(workspace, "claude") },
       ],
       [
         "the local control socket directory",
@@ -248,162 +234,51 @@ describe("runDoctor", () => {
     }
   });
 
-  test("passes only minimal runtime environments to CLI readiness children", async () => {
-    const calls: Array<{ env?: NodeJS.ProcessEnv }> = [];
-    const executeFile = mock(
-      async (_file: string, _args: readonly string[], options?: { env?: NodeJS.ProcessEnv }) => {
-        calls.push(options ?? {});
-        return { stdout: "", stderr: "" };
-      },
-    );
+  test("rejects legacy WORK_AGENT_BACKEND=claude|codex with a clear migration error", async () => {
+    for (const retired of ["claude", "codex"] as const) {
+      const checks = dependencies();
+      const result = await runDoctor({ ...valid, WORK_AGENT_BACKEND: retired }, checks);
 
-    for (const backend of ["codex", "claude"] as const) {
-      calls.length = 0;
-      const home = join(tmpdir(), `work-agent-doctor-env-${backend}`);
-      const config = loadConfig({
-        ...valid,
-        WORK_AGENT_BACKEND: backend,
-        WORK_AGENT_CODEX_HOME: home,
-        WORK_AGENT_CLAUDE_HOME: home,
-        WORK_AGENT_CODEX_EXECUTABLE: "/usr/bin/true",
-        WORK_AGENT_CLAUDE_EXECUTABLE: "/usr/bin/true",
+      expect(result.ok).toBe(false);
+      expect(result.diagnostics).toContainEqual({
+        status: "fail",
+        check: "Configuration",
+        message: expect.stringContaining(
+          `WORK_AGENT_BACKEND=${retired} has been retired; use WORK_AGENT_BACKEND=pi`,
+        ),
       });
-      if (backend === "codex") {
-        await checkCodexReadiness(config, {
-          executeFile: executeFile as never,
-          platform: "darwin",
-        });
-      } else {
-        await checkClaudeReadiness(config, {
-          executeFile: executeFile as never,
-          platform: "darwin",
-        });
-      }
-      expect(calls).toHaveLength(3);
-      for (const call of calls) {
-        expect(call.env).toBeDefined();
-        expect(Object.keys(call.env ?? {}).some((name) => name.startsWith("SLACK_"))).toBe(false);
-      }
+      expect(checks.piReady).not.toHaveBeenCalled();
     }
   });
 
-  test("reports prompt-prefix fallback when a CLI lacks system prompt support", async () => {
-    const executeFile = mock(async () => ({ stdout: "", stderr: "" }));
-    for (const backend of ["codex", "claude"] as const) {
-      const home = join(tmpdir(), `work-agent-doctor-instructions-${backend}`);
-      const config = loadConfig({
-        ...valid,
-        WORK_AGENT_BACKEND: backend,
-        WORK_AGENT_INSTRUCTIONS: "Be concise.",
-        WORK_AGENT_CODEX_HOME: home,
-        WORK_AGENT_CLAUDE_HOME: home,
-        WORK_AGENT_CODEX_EXECUTABLE: "/usr/bin/true",
-        WORK_AGENT_CLAUDE_EXECUTABLE: "/usr/bin/true",
-      });
-      const message =
-        backend === "codex"
-          ? await checkCodexReadiness(config, {
-              executeFile: executeFile as never,
-              platform: "darwin",
-            })
-          : await checkClaudeReadiness(config, {
-              executeFile: executeFile as never,
-              platform: "darwin",
-            });
-      expect(message).toContain("instructions will be prefixed to prompts");
-    }
-  });
-
-  test("runs only Codex readiness for the Codex backend", async () => {
-    const checks = dependencies();
-    const result = await runDoctor(
-      {
-        ...valid,
-        WORK_AGENT_BACKEND: "codex",
-        WORK_AGENT_CODEX_HOME: join(tmpdir(), "work-agent-doctor-codex"),
-        WORK_AGENT_CODEX_EXECUTABLE: "/usr/bin/true",
-      },
-      checks,
-    );
-
-    expect(result.ok).toBe(true);
-    expect(result.diagnostics).toContainEqual({
-      status: "pass",
-      check: "Codex readiness",
-      message: "Codex CLI is ready",
-    });
-    expect(checks.codexReady).toHaveBeenCalledTimes(1);
-    expect(checks.piReady).not.toHaveBeenCalled();
-  });
-
-  test("runs only Claude readiness for the Claude backend", async () => {
-    const checks = dependencies();
-    const result = await runDoctor(
-      {
-        ...valid,
-        WORK_AGENT_BACKEND: "claude",
-        WORK_AGENT_CLAUDE_HOME: join(tmpdir(), "work-agent-doctor-claude"),
-        WORK_AGENT_CLAUDE_EXECUTABLE: "/usr/bin/true",
-      },
-      checks,
-    );
-
-    expect(result.ok).toBe(true);
-    expect(result.diagnostics).toContainEqual({
-      status: "pass",
-      check: "Claude readiness",
-      message: "Claude Code is ready",
-    });
-    expect(checks.claudeReady).toHaveBeenCalledTimes(1);
-    expect(checks.codexReady).not.toHaveBeenCalled();
-    expect(checks.piReady).not.toHaveBeenCalled();
-  });
-
-  test("names the backend's own storage setting when session storage fails", async () => {
-    // A regular file blocks directory creation, so every backend's storage
-    // check fails and must name its own setting.
-    const blocked = join(mkdtempSync(join(tmpdir(), "work-agent-doctor-blocked-")), "file");
+  test("names WORK_AGENT_SESSION_DIR when session storage fails", async () => {
+    const root = mkdtempSync(join(tmpdir(), "work-agent-doctor-blocked-"));
+    const blocked = join(root, "file");
     writeFileSync(blocked, "");
     const unwritable = join(blocked, "sessions");
-    for (const [environment, setting] of [
-      [{ WORK_AGENT_SESSION_DIR: unwritable }, "WORK_AGENT_SESSION_DIR"],
-      [
-        {
-          WORK_AGENT_BACKEND: "codex",
-          WORK_AGENT_CODEX_HOME: unwritable,
-          WORK_AGENT_CODEX_EXECUTABLE: "/usr/bin/true",
-        },
-        "WORK_AGENT_CODEX_HOME",
-      ],
-      [
-        {
-          WORK_AGENT_BACKEND: "claude",
-          WORK_AGENT_CLAUDE_HOME: unwritable,
-          WORK_AGENT_CLAUDE_EXECUTABLE: "/usr/bin/true",
-        },
-        "WORK_AGENT_CLAUDE_HOME",
-      ],
-    ] as Array<[Record<string, string>, string]>) {
-      const result = await runDoctor({ ...valid, ...environment }, dependencies());
+    try {
+      const result = await runDoctor(
+        { ...valid, WORK_AGENT_SESSION_DIR: unwritable },
+        dependencies(),
+      );
       const storage = result.diagnostics.find(({ check }) => check === "Session storage");
-      expect(storage?.message).toContain(setting);
+      expect(storage?.status).toBe("fail");
+      expect(storage?.message).toContain("WORK_AGENT_SESSION_DIR");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
-  test("fails when a CLI backend conversation store is unreadable", async () => {
+  test("fails when the Pi conversation store is unreadable", async () => {
     const root = mkdtempSync(join(tmpdir(), "work-agent-doctor-store-"));
-    const home = join(root, "home");
-    const serviceDir = backendServiceDir(home);
-    mkdirSync(home, { recursive: true });
-    mkdirSync(serviceDir, { recursive: true });
+    const sessionDir = join(root, "sessions");
+    mkdirSync(sessionDir, { recursive: true });
     try {
-      writeFileSync(join(serviceDir, "conversations.json"), '{"version":1,"conversations":{"C1"');
+      writeFileSync(join(sessionDir, "conversations.json"), '{"version":1,"conversations":{"C1"');
       const result = await runDoctor(
         {
           ...valid,
-          WORK_AGENT_BACKEND: "codex",
-          WORK_AGENT_CODEX_HOME: home,
-          WORK_AGENT_CODEX_EXECUTABLE: "/usr/bin/true",
+          WORK_AGENT_SESSION_DIR: sessionDir,
         },
         dependencies(),
       );
@@ -603,57 +478,25 @@ describe("runDoctor", () => {
     );
   });
 
-  test("checks GitHub readiness and CLI MCP bridge flags for Claude and Codex", async () => {
-    for (const backend of ["claude", "codex"] as const) {
-      const checks = dependencies();
-      const githubReady = mock(async () => "gh authenticated");
-      const home = join(tmpdir(), `work-agent-doctor-bridge-${backend}`);
-      const result = await runDoctor(
-        {
-          ...valid,
-          WORK_AGENT_BACKEND: backend,
-          WORK_AGENT_COMMAND_MODE: "brokered",
-          WORK_AGENT_GITHUB_REPOS: "work-org/repo",
-          WORK_AGENT_CLAUDE_HOME: home,
-          WORK_AGENT_CODEX_HOME: home,
-        },
-        { ...checks, githubReady },
-      );
-      expect(result.ok).toBe(true);
-      expect(githubReady).toHaveBeenCalledTimes(1);
-      expect(result.diagnostics).toContainEqual(
-        expect.objectContaining({
-          status: "pass",
-          check: `${backend === "claude" ? "Claude" : "Codex"} readiness`,
-          message: expect.stringContaining("gh authenticated"),
-        }),
-      );
-
-      const oldCliConfig = loadConfig({
+  test("checks GitHub readiness alongside Pi readiness when GitHub is configured", async () => {
+    const checks = dependencies();
+    const githubReady = mock(async () => "gh authenticated");
+    const result = await runDoctor(
+      {
         ...valid,
-        WORK_AGENT_BACKEND: backend,
         WORK_AGENT_COMMAND_MODE: "brokered",
-        WORK_AGENT_CLAUDE_HOME: home,
-        WORK_AGENT_CODEX_HOME: home,
-        WORK_AGENT_CLAUDE_EXECUTABLE: "/usr/bin/true",
-        WORK_AGENT_CODEX_EXECUTABLE: "/usr/bin/true",
-      });
-      const executeFile = mock(async () => ({ stdout: "", stderr: "" }));
-      if (backend === "claude") {
-        await expect(
-          checkClaudeReadiness(oldCliConfig, {
-            executeFile: executeFile as never,
-            platform: "darwin",
-          }),
-        ).rejects.toThrow("--mcp-config");
-      } else {
-        await expect(
-          checkCodexReadiness(oldCliConfig, {
-            executeFile: executeFile as never,
-            platform: "darwin",
-          }),
-        ).rejects.toThrow("--config/-c");
-      }
-    }
+        WORK_AGENT_GITHUB_REPOS: "work-org/repo",
+      },
+      { ...checks, githubReady },
+    );
+    expect(result.ok).toBe(true);
+    expect(githubReady).toHaveBeenCalledTimes(1);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        status: "pass",
+        check: "Pi readiness",
+        message: expect.stringContaining("gh authenticated"),
+      }),
+    );
   });
 });

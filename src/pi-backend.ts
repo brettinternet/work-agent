@@ -29,7 +29,6 @@ import {
   slackAutomationTool,
 } from "./automation-tool.ts";
 import { type BrokeredToolsOptions, brokeredTools } from "./brokered-commands.ts";
-import { LOCAL_CAPABILITY_TOOLS } from "./capability-bridge.ts";
 import type { AgentCommandMode, AgentMode } from "./config.ts";
 import { ConversationStore } from "./conversation-store.ts";
 import {
@@ -51,7 +50,17 @@ const READ_ONLY_TOOLS = ["read", "grep", "find", "ls"];
 const BROKERED_TOOLS = ["git_inspect", "system_info"];
 const REPO_FUN_TOOL = "repo_fun";
 /** Tools that stay inside the workspace or this Slack conversation; any other tool is research. */
-const LOCAL_TOOLS = new Set([...READ_ONLY_TOOLS, "edit", "write", ...LOCAL_CAPABILITY_TOOLS]);
+const LOCAL_TOOLS = new Set([
+  ...READ_ONLY_TOOLS,
+  "edit",
+  "write",
+  ...BROKERED_TOOLS,
+  REPO_FUN_TOOL,
+  THREAD_HISTORY_TOOL,
+  DIRECT_MESSAGE_TOOL,
+  SCHEDULE_TOOL,
+  AUTOMATION_TOOL,
+]);
 export const PI_RESOURCE_POLICY_DESCRIPTION =
   "User extensions, skills, and prompt templates are disabled; only mode-approved tools are allowed";
 

@@ -7,7 +7,7 @@ import { loadMcpConfig, type McpConfig } from "./mcp-context.ts";
 
 export type AgentMode = "read-only" | "read-write";
 export type AgentCommandMode = "off" | "brokered";
-export type AgentBackendKind = "pi" | "codex" | "claude";
+export type AgentBackendKind = "pi";
 
 export interface Config {
   slackBotToken: string;
@@ -20,10 +20,6 @@ export interface Config {
   agentCommandMode: AgentCommandMode;
   enableRepoFun?: boolean;
   instructions?: string;
-  codexExecutable?: string;
-  codexHome?: string;
-  claudeExecutable?: string;
-  claudeHome?: string;
   mcp?: { path: string; config: McpConfig };
   github?: { repos: string[] };
   queueLimits: QueueLimits;
@@ -141,10 +137,6 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
   const agentMode = environment.WORK_AGENT_MODE?.trim() || "read-only";
   const agentCommandMode = environment.WORK_AGENT_COMMAND_MODE?.trim() || "off";
   const enableRepoFun = optionalBoolean(environment, "WORK_AGENT_ENABLE_REPO_FUN", false);
-  const codexExecutable = optional(environment, "WORK_AGENT_CODEX_EXECUTABLE");
-  const codexHome = optional(environment, "WORK_AGENT_CODEX_HOME");
-  const claudeExecutable = optional(environment, "WORK_AGENT_CLAUDE_EXECUTABLE");
-  const claudeHome = optional(environment, "WORK_AGENT_CLAUDE_HOME");
   const configuredSessionDir = environment.WORK_AGENT_SESSION_DIR?.trim();
   const socketPath =
     optional(environment, "WORK_AGENT_SOCKET_PATH") ?? defaultSocketPath(environment);
@@ -168,17 +160,19 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
       throw new Error("SLACK_OPERATOR_USER_IDS must contain only allowed user IDs");
     }
   }
-  if (agentBackend !== "pi" && agentBackend !== "codex" && agentBackend !== "claude") {
-    throw new Error("WORK_AGENT_BACKEND must be pi, codex, or claude");
+  if (agentBackend === "claude" || agentBackend === "codex") {
+    throw new Error(
+      `WORK_AGENT_BACKEND=${agentBackend} has been retired; use WORK_AGENT_BACKEND=pi (or unset it) and configure your model provider in Pi (\`pi\` and /login)`,
+    );
+  }
+  if (agentBackend !== "pi") {
+    throw new Error("WORK_AGENT_BACKEND must be pi");
   }
   if (agentMode !== "read-only" && agentMode !== "read-write") {
     throw new Error("WORK_AGENT_MODE must be read-only or read-write");
   }
   if (agentCommandMode !== "off" && agentCommandMode !== "brokered") {
     throw new Error("WORK_AGENT_COMMAND_MODE must be off or brokered");
-  }
-  if (agentBackend === "codex" && agentMode !== "read-only") {
-    throw new Error("The Codex backend currently supports only WORK_AGENT_MODE=read-only");
   }
   if (!isAbsolute(configuredWorkspace)) {
     throw new Error("WORK_AGENT_CWD must be an absolute path");
@@ -188,18 +182,6 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
   }
   if (configuredSessionDir && !isAbsolute(configuredSessionDir)) {
     throw new Error("WORK_AGENT_SESSION_DIR must be an absolute path");
-  }
-  if (codexExecutable && !isAbsolute(codexExecutable)) {
-    throw new Error("WORK_AGENT_CODEX_EXECUTABLE must be an absolute path");
-  }
-  if (codexHome && !isAbsolute(codexHome)) {
-    throw new Error("WORK_AGENT_CODEX_HOME must be an absolute path");
-  }
-  if (claudeExecutable && !isAbsolute(claudeExecutable)) {
-    throw new Error("WORK_AGENT_CLAUDE_EXECUTABLE must be an absolute path");
-  }
-  if (claudeHome && !isAbsolute(claudeHome)) {
-    throw new Error("WORK_AGENT_CLAUDE_HOME must be an absolute path");
   }
   if (!isAbsolute(socketPath)) {
     throw new Error("WORK_AGENT_SOCKET_PATH must be an absolute path");
@@ -254,10 +236,6 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     agentCommandMode,
     enableRepoFun,
     instructions: loadInstructions(environment),
-    codexExecutable,
-    codexHome: codexHome ? resolve(codexHome) : undefined,
-    claudeExecutable,
-    claudeHome: claudeHome ? resolve(claudeHome) : undefined,
     mcp,
     github,
     queueLimits: {
