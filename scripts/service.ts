@@ -228,7 +228,7 @@ export function launchAgentPlist(
 `;
 }
 
-function runLaunchctl(args: string[]): LaunchctlResult {
+export function runLaunchctl(args: string[]): LaunchctlResult {
   const proc = Bun.spawnSync(["/bin/launchctl", ...args], {
     stdout: "pipe",
     stderr: "pipe",
