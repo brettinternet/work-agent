@@ -16,3 +16,17 @@ jobs:
     schedule: "0 17 * * 1-4"
     run: [hum, down]
     timeout: 1m
+
+  watchdog:
+    description: >
+      Verify the com.workagent.agent LaunchAgent is running every 5 minutes and
+      notify via Tell if it is down. Noop (78) when healthy or not installed.
+    schedule: "*/5 * * * *"
+    timeout: 30s
+    missed: skip
+    overlap: skip
+    noop_exit_code: 78
+    run: [mise, exec, bun, --, bun, scripts/watchdog.ts]
+    on_success: [mise, exec, --, task, healthcheck:ping]
+    on_noop: [mise, exec, --, task, healthcheck:ping]
+    on_failure: [mise, exec, --, task, healthcheck:ping]

@@ -52,6 +52,15 @@ tasks:
     desc: Stop and remove the macOS LaunchAgent plist
     cmd: mise exec bun -- bun scripts/service.ts uninstall
 
+  watchdog:check:
+    desc: Check macOS LaunchAgent health and alert via Tell if down
+    cmd: mise exec bun -- bun scripts/watchdog.ts
+
+  healthcheck:ping:
+    desc: Ping configured Healthchecks endpoint for a Noon job (silent noop if
+      unset)
+    cmd: mise exec bun -- bun scripts/healthcheck-ping.ts
+
   mcp:install:
     desc: Install the stable local MCP launcher for coding agents
     cmd: mise exec bun -- bun scripts/install-mcp-launcher.ts

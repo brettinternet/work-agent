@@ -400,6 +400,24 @@ task ci && task doctor && task service:restart
 
 To roll back, unload the LaunchAgent, check out the previous tag, and reinstall.
 
+### Watchdog and Healthchecks
+
+[`noon.yaml`](noon.yaml) defines a 5-minute `watchdog` job (`scripts/watchdog.ts`) that checks `launchctl` state for `com.workagent.agent` and, when `WORK_AGENT_HEALTH_PORT` is set, probes `http://127.0.0.1:<port>/readyz`. It exits `78` (Noon noop) when healthy, on non-macOS hosts, or when `~/Library/LaunchAgents/com.workagent.agent.plist` is not installed. When unhealthy, it sends a high-priority alert via `tell notify --level high --title "Work Agent down" -` (falling back to stderr if `tell` is absent) and exits `1`.
+
+```sh
+task watchdog:check      # run one check manually (exit 78 when healthy/uninstalled, 1 when down)
+noon enable              # enable scheduled Noon jobs (up, down, watchdog)
+```
+
+Optional Healthchecks.io-compatible dead-man's-switch pings run via `task healthcheck:ping` (`scripts/healthcheck-ping.ts`) on `watchdog`'s `on_success`, `on_noop`, and `on_failure` hooks. When unconfigured, the hook exits `0` silently. To enable it, add the endpoint to `.env.local` (gitignored) or the environment:
+
+```dotenv
+HEALTHCHECK_BASE_URL=https://hc.example.com/ping
+WATCHDOG_HEALTHCHECK_UUID=<check-uuid>
+# Or set a direct per-job URL instead:
+# WATCHDOG_HEALTHCHECK_URL=https://hc.example.com/ping/<check-uuid>
+```
+
 ### Backup
 
 Stop the service first. Back up the session directory (plus `<home>.service/conversations.json` for Codex/Claude) and the durable state files beside the socket (`schedules.json`, `automations.json`, `abuse-state.json`, `slack-catch-up.json`, `slack-denials.json`, `slack-thread-replies.json`; on Linux with `XDG_RUNTIME_DIR`: `~/.local/state/work-agent/`).
