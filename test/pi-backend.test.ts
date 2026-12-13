@@ -10,7 +10,7 @@ import {
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import {
-  AgentBudgetExceededError,
+  type AgentBudgetExceededError,
   QueuedAgentBackend,
   type ToolUseKind,
   type TurnUsage,
@@ -63,7 +63,9 @@ function fakeSession(manager: SessionManager, controls: FakeSessionControls): Ag
       return () => listeners.delete(listener);
     },
     prompt: async () =>
-      controls.onPrompt?.((event) => listeners.forEach((listener) => listener(event))),
+      controls.onPrompt?.((event) => {
+        for (const listener of listeners) listener(event);
+      }),
     abort: async () => controls.onAbort?.(),
     dispose: () => controls.disposed.push(id),
     setSessionName: (name: string) => controls.names.push(name),

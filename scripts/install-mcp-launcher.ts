@@ -1,5 +1,6 @@
-import { lstat, mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import type { Stats } from "node:fs";
+import { lstat, mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
@@ -18,11 +19,7 @@ exec ${shell(mise)} exec bun -- bun src/mcp-server.ts
 }
 
 export async function installMcpLauncher(
-  options: {
-    repository?: string;
-    mise?: string;
-    launcherPath?: string;
-  } = {},
+  options: { repository?: string; mise?: string; launcherPath?: string } = {},
 ): Promise<string> {
   const repository = await realpath(options.repository ?? process.cwd());
   const mise = options.mise ?? Bun.which("mise");
@@ -36,7 +33,7 @@ export async function installMcpLauncher(
     throw new Error(`Launcher directory must belong to the current user: ${parent}`);
   }
 
-  let existing;
+  let existing: Stats | undefined;
   try {
     existing = await lstat(launcherPath);
   } catch (error) {

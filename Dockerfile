@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1.7
 
-FROM oven/bun:1.4.4-slim AS dependencies
+FROM oven/bun:1.4.5-slim AS dependencies
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY patches ./patches
 RUN bun install --frozen-lockfile --production
 
-FROM oven/bun:1.4.4-slim AS runtime
+FROM oven/bun:1.4.5-slim AS runtime
 ARG VCS_REF="unknown"
 ARG VERSION="dev"
 LABEL org.opencontainers.image.title="SlackDeskBot" \

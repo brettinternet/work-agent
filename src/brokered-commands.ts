@@ -1,7 +1,8 @@
 import { StringEnum } from "@earendil-works/pi-ai";
-import { Type } from "typebox";
 import type { InlineExtension } from "@earendil-works/pi-coding-agent";
-import type { GitSlackIdentityResolver } from "./git-slack-identities.ts";
+import { Type } from "typebox";
+import { GIT_ACTIONS, type GitInspectInput, runGitInspection } from "./brokered-git.ts";
+import { REPO_FUN_ACTIONS, type RepoFunInput, runRepoFun } from "./brokered-repo-fun.ts";
 import {
   type BrokeredCommandExecutor,
   type BrokeredCommandResult,
@@ -10,22 +11,21 @@ import {
   type HardenedGitOptions,
   runHardenedGit,
 } from "./brokered-runner.ts";
-import { GIT_ACTIONS, type GitInspectInput, runGitInspection } from "./brokered-git.ts";
-import { REPO_FUN_ACTIONS, type RepoFunInput, runRepoFun } from "./brokered-repo-fun.ts";
-import { SYSTEM_ACTIONS, type SystemInfoInput, runSystemInfo } from "./brokered-system.ts";
+import { runSystemInfo, SYSTEM_ACTIONS, type SystemInfoInput } from "./brokered-system.ts";
+import type { GitSlackIdentityResolver } from "./git-slack-identities.ts";
 
 export {
+  type BrokeredCommandExecutor,
+  type BrokeredCommandResult,
+  type BrokeredCommandSpec,
   executeBrokeredCommand,
+  type GitInspectInput,
+  type HardenedGitOptions,
+  type RepoFunInput,
   runGitInspection,
   runHardenedGit,
   runRepoFun,
   runSystemInfo,
-  type BrokeredCommandExecutor,
-  type BrokeredCommandResult,
-  type BrokeredCommandSpec,
-  type GitInspectInput,
-  type HardenedGitOptions,
-  type RepoFunInput,
   type SystemInfoInput,
 };
 

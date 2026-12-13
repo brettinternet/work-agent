@@ -1,17 +1,28 @@
 ---
 # yaml-language-server: $schema=https://raw.githubusercontent.com/evilmartians/lefthook/master/schema.json
 
+glob_matcher: doublestar
+
 pre-commit:
   parallel: true
   jobs:
-    - name: Check staged formatting
-      run: mise exec prettier -- prettier --check --ignore-unknown -- {staged_files}
+    - name: Check staged JS/TS/JSON with Biome
+      glob: "**/*.{js,jsx,ts,tsx,json,jsonc}"
+      run: scripts/biome-check-staged.sh {staged_files}
+    - name: Check staged YAML/Markdown with Prettier
+      glob: "**/*.{yaml,yml,md}"
       exclude:
         - CLAUDE.md
+      run: scripts/prettier-check-staged.sh {staged_files}
+    - name: Lint staged shell scripts
+      glob: "**/*.sh"
+      run: mise exec shellcheck -- shellcheck {staged_files}
     - name: Check for secret leaks
-      run: mise exec gitleaks -- gitleaks git --pre-commit --redact --staged --verbose --no-banner
+      run: >-
+        mise exec betterleaks -- betterleaks git --pre-commit --redact --staged
+        --verbose --no-banner
 
 pre-push:
   jobs:
     - name: Run CI checks
-      run: task check && task test
+      run: task ci

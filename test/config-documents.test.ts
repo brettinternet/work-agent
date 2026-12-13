@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig } from "../src/config.ts";
-import { launchAgentPlist } from "../scripts/install-launch-agent.ts";
 import { loadServiceEnv, parseEnvFile } from "../scripts/launch-agent.ts";
+import { launchAgentPlist } from "../scripts/service.ts";
+import { loadConfig } from "../src/config.ts";
 
 async function yaml(path: string): Promise<Record<string, any>> {
   return Bun.YAML.parse(await readFile(path, "utf8")) as Record<string, any>;
@@ -193,7 +193,7 @@ describe("configuration documents", () => {
     expect(build?.with?.platforms).toContain("linux/amd64,linux/arm64");
 
     const dockerfile = await readFile("Dockerfile", "utf8");
-    expect(dockerfile).toContain("FROM oven/bun:1.4.4-slim");
+    expect(dockerfile).toContain("FROM oven/bun:1.4.5-slim");
     expect(dockerfile).toContain("bun install --frozen-lockfile --production");
     expect(dockerfile).toContain("ca-certificates git gh ripgrep fd-find");
     expect(dockerfile).toContain("ln -s /usr/bin/fdfind /usr/local/bin/fd");

@@ -1,13 +1,6 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
-import type { GitSlackIdentityResolver } from "./git-slack-identities.ts";
-import {
-  type BrokeredCommandExecutor,
-  formatByteCount,
-  git,
-  present,
-  rawGit,
-} from "./brokered-runner.ts";
+import type { GitInspectInput } from "./brokered-git.ts";
 import {
   activitySparkline,
   boundedInteger,
@@ -27,7 +20,14 @@ import {
   trackedFiles,
   withTruncationNote,
 } from "./brokered-git-common.ts";
-import type { GitInspectInput } from "./brokered-git.ts";
+import {
+  type BrokeredCommandExecutor,
+  formatByteCount,
+  git,
+  present,
+  rawGit,
+} from "./brokered-runner.ts";
+import type { GitSlackIdentityResolver } from "./git-slack-identities.ts";
 
 export type GitInsightAction =
   | "activity_calendar"

@@ -3,8 +3,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { defaultSocketPath } from "./config.ts";
-import { LocalClient } from "./local-client.ts";
 import { MAX_DIRECT_MESSAGE_CHARACTERS } from "./direct-message-tool.ts";
+import { LocalClient } from "./local-client.ts";
 import type { LocalRequestType } from "./local-protocol.ts";
 
 async function requestLocal(

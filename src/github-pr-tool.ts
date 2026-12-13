@@ -1,12 +1,12 @@
-import { Type } from "typebox";
 import type { InlineExtension } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 import {
   type ApprovedRepository,
   approvedRepository,
   assertOrganizationRepository,
   type GitHubClient,
-  githubObject as object,
   GitHubRequestError,
+  githubObject as object,
 } from "./github-client.ts";
 
 export const GITHUB_PR_TOOL = "github_pr";
@@ -101,6 +101,7 @@ function filePath(value: unknown): string {
     typeof value !== "string" ||
     value.length === 0 ||
     value.length > 1_024 ||
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII control characters in file paths
     /[\u0000-\u001f\u007f]/.test(value) ||
     value.split("/").some((part) => part === "" || part === "." || part === "..")
   )
@@ -141,7 +142,9 @@ function completeness(incomplete: string[]) {
 }
 
 type CachedEntry =
-  { kind: "diff"; lines: string[] } | { kind: "file"; lines: string[] } | { kind: "binary" };
+  | { kind: "diff"; lines: string[] }
+  | { kind: "file"; lines: string[] }
+  | { kind: "binary" };
 
 class BoundedLruCache<V> {
   private readonly entries = new Map<string, { value: V; bytes: number }>();

@@ -4,7 +4,12 @@ export const DEFAULT_HEALTH_PORT = 3210;
 export const SLACK_FAILURE_DEGRADED_THRESHOLD = 3;
 
 export type SlackConnectionState =
-  "starting" | "connecting" | "connected" | "reconnecting" | "disconnecting" | "disconnected";
+  | "starting"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "disconnecting"
+  | "disconnected";
 export type ReadinessStatus = "ready" | "degraded" | "unhealthy";
 
 export interface HealthSnapshot {

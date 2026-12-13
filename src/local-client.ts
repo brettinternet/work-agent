@@ -4,8 +4,9 @@ import type { ConversationEvent } from "./conversation-coordinator.ts";
 import {
   isLocalServerMessage,
   LOCAL_PROTOCOL_VERSION,
-  MAX_LOCAL_RESPONSE_BYTES,
   type LocalRequestType,
+  type LocalServerMessage,
+  MAX_LOCAL_RESPONSE_BYTES,
 } from "./local-protocol.ts";
 
 function formatTimeout(timeoutMs: number): string {
@@ -65,8 +66,9 @@ export class LocalClient {
 
   private receive(chunk: string): void {
     this.buffer += chunk;
-    let newline: number;
-    while ((newline = this.buffer.indexOf("\n")) >= 0) {
+    for (;;) {
+      const newline = this.buffer.indexOf("\n");
+      if (newline < 0) break;
       const line = this.buffer.slice(0, newline);
       this.buffer = this.buffer.slice(newline + 1);
       if (Buffer.byteLength(line) > MAX_LOCAL_RESPONSE_BYTES) {
@@ -74,7 +76,7 @@ export class LocalClient {
         return;
       }
       if (!line) continue;
-      let message;
+      let message: LocalServerMessage;
       try {
         const value: unknown = JSON.parse(line);
         if (!isLocalServerMessage(value)) throw new Error("unrecognized message");

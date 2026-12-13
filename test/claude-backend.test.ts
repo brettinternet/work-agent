@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import {
-  AgentBudgetExceededError,
+  type AgentBudgetExceededError,
   QueuedAgentBackend,
   type ToolUseKind,
   type TurnUsage,

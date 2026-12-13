@@ -1,17 +1,17 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import type { InlineExtension } from "@earendil-works/pi-coding-agent";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import type { InlineExtension } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
 import type { AgentRequest, AgentRunObserver, ToolUseKind } from "./agent.ts";
-import { AUTOMATION_TOOL, slackAutomationTool, type AutomationKind } from "./automation-tool.ts";
-import { brokeredTools, type BrokeredToolsOptions } from "./brokered-commands.ts";
+import { AUTOMATION_TOOL, type AutomationKind, slackAutomationTool } from "./automation-tool.ts";
+import { type BrokeredToolsOptions, brokeredTools } from "./brokered-commands.ts";
 import type { AgentCommandMode } from "./config.ts";
 import { DIRECT_MESSAGE_TOOL, slackDirectMessageTool } from "./direct-message-tool.ts";
-import { GITHUB_PR_TOOL, githubPrTool, type GitHubPrReader } from "./github-pr-tool.ts";
-import { McpContextProvider, mcpContextTools } from "./mcp-context.ts";
+import { GITHUB_PR_TOOL, type GitHubPrReader, githubPrTool } from "./github-pr-tool.ts";
+import { type McpContextProvider, mcpContextTools } from "./mcp-context.ts";
 import { SCHEDULE_TOOL, slackScheduleTool } from "./schedule-tool.ts";
 import { slackThreadHistoryTool, THREAD_HISTORY_TOOL } from "./thread-history-tool.ts";
 
@@ -121,12 +121,12 @@ export function hasTurnCapabilities(
   const context = request.context;
   return Boolean(
     options.commandMode === "brokered" ||
-    (!isDirectMessage && context?.readThreadHistory) ||
-    context?.sendDirectMessage ||
-    context?.schedules ||
-    context?.automations ||
-    options.github ||
-    options.mcpProvider,
+      (!isDirectMessage && context?.readThreadHistory) ||
+      context?.sendDirectMessage ||
+      context?.schedules ||
+      context?.automations ||
+      options.github ||
+      options.mcpProvider,
   );
 }
 

@@ -2,17 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { slackAutomationTool } from "../src/automation-tool.ts";
 import { AutomationService } from "../src/automations.ts";
 import { githubSources } from "../src/github-automation-source.ts";
 import {
   type GhExecutor,
+  type GitHubLookup,
   ghEnvironment,
   githubCliClient,
   githubJsonLookup,
-  type GitHubLookup,
   parseIncludedResponse,
 } from "../src/github-client.ts";
-import { slackAutomationTool } from "../src/automation-tool.ts";
 
 const repo = { full_name: "work-org/project", owner: { type: "Organization" } };
 const prInput = {

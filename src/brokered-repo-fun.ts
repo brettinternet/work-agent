@@ -1,9 +1,4 @@
-import {
-  type BrokeredCommandExecutor,
-  executeBrokeredCommand,
-  git,
-  present,
-} from "./brokered-runner.ts";
+import { runGitInspection } from "./brokered-git.ts";
 import {
   activitySparkline,
   boundedInteger,
@@ -17,8 +12,13 @@ import {
   trackedFiles,
   withTruncationNote,
 } from "./brokered-git-common.ts";
-import { runGitInspection } from "./brokered-git.ts";
 import { formatContributorTrivia } from "./brokered-git-insights.ts";
+import {
+  type BrokeredCommandExecutor,
+  executeBrokeredCommand,
+  git,
+  present,
+} from "./brokered-runner.ts";
 
 export const REPO_FUN_ACTIONS = [
   "personality",

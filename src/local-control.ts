@@ -1,29 +1,30 @@
 import { randomUUID } from "node:crypto";
+import type { Stats } from "node:fs";
 import { chmod, lstat, mkdir, stat, unlink } from "node:fs/promises";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
+import type { AbuseGate } from "./abuse-gate.ts";
 import type {
   ConversationInspector,
   ConversationSummary,
   DirectMessage,
   DirectMessageReceipt,
 } from "./agent.ts";
-import type { ConversationCoordinator, ConversationEvent } from "./conversation-coordinator.ts";
 import type { AutomationService } from "./automations.ts";
-import type { ScheduleInput, ScheduleService } from "./schedules.ts";
+import type { ConversationCoordinator, ConversationEvent } from "./conversation-coordinator.ts";
 import type { DmAuditConversationsPage, DmAuditMessagesPage, DmAuditQuery } from "./dm-audit.ts";
-import type { PersonMatch } from "./people-lookup.ts";
-import type { AbuseGate } from "./abuse-gate.ts";
 import {
   isLocalRequest,
   LOCAL_OPERATOR_ID,
   LOCAL_PROTOCOL_VERSION,
+  type LocalRequest,
   localPayloads,
   MAX_LOCAL_FRAME_BYTES,
   MAX_LOCAL_RESPONSE_BYTES,
   parseLocalPayload,
-  type LocalRequest,
 } from "./local-protocol.ts";
+import type { PersonMatch } from "./people-lookup.ts";
+import type { ScheduleInput, ScheduleService } from "./schedules.ts";
 
 export { LOCAL_PROTOCOL_VERSION, MAX_LOCAL_FRAME_BYTES, MAX_LOCAL_RESPONSE_BYTES };
 
@@ -456,7 +457,7 @@ async function prepareSocketPath(socketPath: string): Promise<void> {
   }
   await chmod(parent, 0o700);
 
-  let socketMetadata;
+  let socketMetadata: Stats;
   try {
     socketMetadata = await lstat(socketPath);
   } catch (error) {

@@ -19,6 +19,7 @@ export function findPeople(
   globalIdentityPath = defaultGlobalIdentityPath(),
 ): PersonMatch[] {
   const needle = query.trim().toLowerCase();
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: reject newlines and ASCII control characters in lookup queries
   if (needle.length < 2 || needle.length > 200 || /[\r\n\x00-\x1f]/.test(query)) {
     throw new Error("Search must be 2–200 characters on one line");
   }

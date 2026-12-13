@@ -1,5 +1,5 @@
-import { Type } from "typebox";
 import type { InlineExtension } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 import type { Schedule, ScheduleInput } from "./schedules.ts";
 
 export const SCHEDULE_TOOL = "slack_manage_schedules";

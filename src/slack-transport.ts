@@ -1,22 +1,22 @@
 import type { App } from "@slack/bolt";
+import type { RejectionReason } from "./abuse-gate.ts";
 import {
   AgentBudgetExceededError,
   AgentCancelledError,
+  type AgentConversationContext,
+  type AgentRunObserver,
   AgentTimeoutError,
   ConversationQueueFullError,
+  type DirectMessage,
+  type DirectMessageReceipt,
   GlobalQueueFullError,
   QueueWaitTimeoutError,
   RateLimitError,
   RequesterLimitError,
-  type AgentConversationContext,
-  type AgentRunObserver,
-  type DirectMessage,
-  type DirectMessageReceipt,
   type ThreadHistoryOptions,
   type ThreadHistoryPage,
   type TurnBudget,
 } from "./agent.ts";
-import type { RejectionReason } from "./abuse-gate.ts";
 import type { AutomationService } from "./automations.ts";
 import type { HealthState } from "./health.ts";
 import { type LogWriter, writeStructuredLog } from "./log.ts";
@@ -171,6 +171,7 @@ export function slackApiError(error: unknown): string | undefined {
 
 export function boundedLocalText(text: string, maxCharacters: number): string {
   const singleLine = text
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ASCII/C1 control characters from local display text
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")
     .replace(/\s+/g, " ")
     .trim();

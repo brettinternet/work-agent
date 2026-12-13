@@ -6,17 +6,17 @@ import type {
   ThreadHistoryPage,
 } from "./agent.ts";
 import {
-  SlackUserDirectory,
-  slackDirectoryUserFromApi,
-  type SlackDirectoryUser,
-} from "./slack-user-directory.ts";
-import {
   boundedLocalText,
-  slackDestination,
   type SlackClient,
   type SlackHistoryMessage,
   type SlackOperationRunner,
+  slackDestination,
 } from "./slack-transport.ts";
+import {
+  type SlackDirectoryUser,
+  type SlackUserDirectory,
+  slackDirectoryUserFromApi,
+} from "./slack-user-directory.ts";
 
 export interface SlackInspectionDeps {
   client: SlackClient;

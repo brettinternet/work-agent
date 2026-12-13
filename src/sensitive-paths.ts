@@ -84,6 +84,10 @@ export function isSensitiveRelativePath(path: string): boolean {
       }
       case "extension":
         return name.endsWith(rule.extension.toLowerCase());
+      default: {
+        const exhaustive: never = rule;
+        return exhaustive;
+      }
     }
   });
 }
@@ -129,6 +133,10 @@ function sensitiveRuleRegexes(): string[] {
         return `(.*/)?${caseInsensitiveRegex(rule.prefix)}(\\.[^/]*)?$`;
       case "extension":
         return `(.*/)?[^/]*${caseInsensitiveRegex(rule.extension)}$`;
+      default: {
+        const exhaustive: never = rule;
+        return exhaustive;
+      }
     }
   });
 }
@@ -172,6 +180,10 @@ export function sensitivePathGlobs(searchRelativePath?: string): string[] {
       case "extension": {
         const pattern = caseInsensitiveGlob(rule.extension);
         return [`*${pattern}`, `**/*${pattern}`];
+      }
+      default: {
+        const exhaustive: never = rule;
+        return exhaustive;
       }
     }
   });

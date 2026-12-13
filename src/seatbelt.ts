@@ -149,6 +149,7 @@ function resolveExecutableReadAllowance(
   const candidate = basename(parent) === "bin" ? dirname(parent) : parent;
   const protectedAncestors = [
     "/",
+    "/usr",
     userHome,
     dirname(userHome),
     dirname(workspace),

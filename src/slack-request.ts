@@ -1,8 +1,9 @@
+import type { AbuseGate } from "./abuse-gate.ts";
 import {
-  AgentBudgetExceededError,
-  AgentCancelledError,
   type AgentAdmission,
   type AgentAttachment,
+  AgentBudgetExceededError,
+  AgentCancelledError,
   type AgentCommand,
   type AgentRunObserver,
   type CancellableAgentBackend,
@@ -11,7 +12,6 @@ import {
   type ThreadHistoryOptions,
   type ThreadHistoryPage,
 } from "./agent.ts";
-import type { AbuseGate } from "./abuse-gate.ts";
 import type { AutomationService } from "./automations.ts";
 import { EventDeduplicator } from "./event-deduplicator.ts";
 import type { HealthState } from "./health.ts";
@@ -24,8 +24,8 @@ import {
   HELP_MESSAGE,
   needsChannelSummary,
   parseSlackCommand,
-  threadReplyRecipient,
   TRUNCATION_MARKER,
+  threadReplyRecipient,
 } from "./messages.ts";
 import type { ScheduleService } from "./schedules.ts";
 import { deliverSlackRequest, startWorkingReaction } from "./slack-delivery.ts";
@@ -33,8 +33,8 @@ import { ingestSlackFiles } from "./slack-files.ts";
 import {
   buildSlackRequestContext,
   type DeliveryResult,
-  errorType,
   type ExecutionResult,
+  errorType,
   type InboundSlackMessage,
   isExpectedAgentError,
   REJECTION_MESSAGES,

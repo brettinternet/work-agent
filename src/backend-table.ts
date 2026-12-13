@@ -1,15 +1,15 @@
 import type { AgentBackend } from "./agent.ts";
+import type { CapabilityBridgeOptions } from "./capability-bridge.ts";
 import { ClaudeBackend, defaultClaudeHome } from "./claude-backend.ts";
 import { CodexBackend, defaultCodexHome } from "./codex-backend.ts";
 import type { AgentBackendKind, Config } from "./config.ts";
 import { GitSlackIdentityResolver } from "./git-slack-identities.ts";
-import { SlackUserDirectory } from "./slack-user-directory.ts";
-import { defaultSessionDirectory, PiBackend } from "./pi-backend.ts";
-import { McpContextProvider } from "./mcp-context.ts";
 import { githubCliClient } from "./github-client.ts";
 import { githubPrReader } from "./github-pr-tool.ts";
-import type { CapabilityBridgeOptions } from "./capability-bridge.ts";
+import { McpContextProvider } from "./mcp-context.ts";
+import { defaultSessionDirectory, PiBackend } from "./pi-backend.ts";
 import { backendServiceDir } from "./seatbelt.ts";
+import { SlackUserDirectory } from "./slack-user-directory.ts";
 
 export interface BackendReadinessChecks {
   pi(workspace: string): Promise<string>;

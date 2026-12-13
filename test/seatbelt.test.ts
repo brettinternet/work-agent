@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { GIT } from "../src/brokered-runner.ts";
 import { claudeSandboxProfile } from "../src/claude-backend.ts";
 import { codexSandboxProfile } from "../src/codex-backend.ts";
 import { backendServiceDir, gitSeatbeltProfile, seatbeltProfile } from "../src/seatbelt.ts";
@@ -447,13 +448,13 @@ describe("shared Seatbelt boundary", () => {
             "/bin/sh",
             "-c",
             [
-              `/usr/bin/git -C ${repo} status --porcelain=v1 >/dev/null && echo git-status-ok || echo git-status-failed`,
+              `${JSON.stringify(GIT)} -C ${repo} status --porcelain=v1 >/dev/null && echo git-status-ok || echo git-status-failed`,
               `cat ${repo}/file.txt`,
               `cat ${fakeHome}/.pi/agent/auth.json 2>/dev/null || echo auth-blocked`,
               `cat ${fakeHome}/.config/slack-desk-bot/service.env 2>/dev/null || echo service-env-blocked`,
               `cat ${sibling} 2>/dev/null || echo sibling-blocked`,
               `touch ${repo}/write-attempt 2>/dev/null && echo repo-wrote || echo repo-write-blocked`,
-              `touch /tmp/sdb-git-write-attempt 2>/dev/null && echo tmp-wrote || echo tmp-write-blocked`,
+              "touch /tmp/sdb-git-write-attempt 2>/dev/null && echo tmp-wrote || echo tmp-write-blocked",
               `/usr/bin/nc -U -w 1 ${controlSocket} </dev/null >/dev/null 2>&1 && echo control-connected || echo control-blocked`,
               `/usr/bin/nc -w 1 127.0.0.1 ${localhostPort} </dev/null >/dev/null 2>&1 && echo localhost-connected || echo localhost-blocked`,
             ].join("; "),

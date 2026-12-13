@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { HealthState, SLACK_FAILURE_DEGRADED_THRESHOLD, startHealthServer } from "../src/health.ts";
 import type { QueueSnapshot } from "../src/agent.ts";
+import { HealthState, SLACK_FAILURE_DEGRADED_THRESHOLD, startHealthServer } from "../src/health.ts";
 
 const queue: QueueSnapshot = {
   active: 1,

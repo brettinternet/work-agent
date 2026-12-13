@@ -7,21 +7,34 @@ tasks:
     desc: Install project tools, dependencies, and Git hooks
     cmds:
       - task: mise
-      - bun install --frozen-lockfile
-      - task: lefthook
+      - task: worktree
 
   mise:
-    desc: Install workstation dependencies
+    desc: Trust and install pinned tools via mise
     cmds:
-      - mise trust -q -a
+      - mise trust -q
       - mise install -q
     preconditions:
       - sh: command -v mise
         msg: Mise is not installed
 
+  worktree:
+    desc: Prepare a checkout without starting services or copying private state
+    cmds:
+      - task: deps
+      - task: lefthook
+
+  deps:
+    desc: Install Bun dependencies
+    cmd: mise exec bun -- bun install --frozen-lockfile
+
+  upgrade:
+    desc: Upgrade pinned project tools and rewrite mise.toml
+    cmd: mise upgrade --bump --local
+
   lefthook:
     desc: Install Git hooks
-    cmd: lefthook install
+    cmd: mise exec lefthook -- lefthook install
     preconditions:
       - command -v lefthook
       - test -f lefthook.yaml

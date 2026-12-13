@@ -3,9 +3,9 @@ import { lstat, mkdtemp, rm } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { QueuedAgentBackend, type AgentBackend, type QueueLimits } from "../src/agent.ts";
-import { ConversationCoordinator } from "../src/conversation-coordinator.ts";
+import { type AgentBackend, QueuedAgentBackend, type QueueLimits } from "../src/agent.ts";
 import { AutomationService } from "../src/automations.ts";
+import { ConversationCoordinator } from "../src/conversation-coordinator.ts";
 import { LocalClient } from "../src/local-client.ts";
 import { LocalControlServer, MAX_LOCAL_FRAME_BYTES } from "../src/local-control.ts";
 import { ScheduleService } from "../src/schedules.ts";
@@ -48,8 +48,9 @@ class ProtocolClient {
     socket.setEncoding("utf8");
     socket.on("data", (chunk) => {
       this.buffer += String(chunk);
-      let newline: number;
-      while ((newline = this.buffer.indexOf("\n")) >= 0) {
+      for (;;) {
+        const newline = this.buffer.indexOf("\n");
+        if (newline < 0) break;
         const line = this.buffer.slice(0, newline);
         this.buffer = this.buffer.slice(newline + 1);
         if (line) this.push(JSON.parse(line));

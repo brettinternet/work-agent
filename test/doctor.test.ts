@@ -13,7 +13,7 @@ import {
   probeRunningLocalSocket,
   runDoctor,
 } from "../src/doctor.ts";
-import { HealthState, startHealthServer, type ReadinessStatus } from "../src/health.ts";
+import { HealthState, type ReadinessStatus, startHealthServer } from "../src/health.ts";
 import { LOCAL_PROTOCOL_VERSION } from "../src/local-protocol.ts";
 import { backendServiceDir } from "../src/seatbelt.ts";
 

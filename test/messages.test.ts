@@ -16,8 +16,8 @@ import {
   slackUserMentions,
   splitSlackMessage,
   stripBotMention,
-  threadReplyRecipient,
   TRUNCATION_MARKER,
+  threadReplyRecipient,
 } from "../src/messages.ts";
 
 describe("Slack message helpers", () => {
@@ -117,10 +117,11 @@ describe("Slack message helpers", () => {
   });
 
   test("formats Markdown bold as Slack mrkdwn without changing code", () => {
-    const markdown = `Short answer: **Amp is better**; __Pi is flexible__.\n\n\`**literal**\`\n\n\`\`\`md\n**also literal**\n\`\`\``;
+    const markdown =
+      "Short answer: **Amp is better**; __Pi is flexible__.\n\n`**literal**`\n\n```md\n**also literal**\n```";
 
     expect(formatSlackText(markdown)).toBe(
-      `Short answer: *Amp is better*; *Pi is flexible*.\n\n\`**literal**\`\n\n\`\`\`md\n**also literal**\n\`\`\``,
+      "Short answer: *Amp is better*; *Pi is flexible*.\n\n`**literal**`\n\n```md\n**also literal**\n```",
     );
   });
 

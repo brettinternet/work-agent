@@ -2,13 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { StructuredLog } from "../src/log.ts";
 import {
   MAX_RETAINED_TERMINAL_SCHEDULES,
   nextOccurrence,
   ScheduleService,
   TERMINAL_SCHEDULE_RETENTION_MS,
 } from "../src/schedules.ts";
-import type { StructuredLog } from "../src/log.ts";
 
 const path = () => join(mkdtempSync(join(tmpdir(), "slack-desk-schedules-")), "schedules.json");
 const tick = () => new Promise((resolve) => setTimeout(resolve, 30));

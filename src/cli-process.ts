@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcess, type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 
 const MAX_STDERR_TAIL_BYTES = 4 * 1024;
 const FORCE_KILL_DELAY_MS = 5_000;

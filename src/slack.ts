@@ -1,19 +1,16 @@
 import { App, LogLevel, SocketModeReceiver } from "@slack/bolt";
+import type { AbuseGate } from "./abuse-gate.ts";
 import type {
   CancellableAgentBackend,
   ConversationDetails,
   DirectMessage,
   DirectMessageReceipt,
 } from "./agent.ts";
-import type { AbuseGate } from "./abuse-gate.ts";
-import type { DmAuditConversationsPage, DmAuditMessagesPage, DmAuditQuery } from "./dm-audit.ts";
-import type { ScheduleService } from "./schedules.ts";
 import type { AutomationService } from "./automations.ts";
+import type { DmAuditConversationsPage, DmAuditMessagesPage, DmAuditQuery } from "./dm-audit.ts";
 import { EventDeduplicator } from "./event-deduplicator.ts";
-import { SlackUserDirectory } from "./slack-user-directory.ts";
-import { type LogWriter, type RequestLogWriter, writeStructuredLog } from "./log.ts";
 import type { HealthState } from "./health.ts";
-import { ThreadReplyStore } from "./thread-reply-store.ts";
+import { type LogWriter, type RequestLogWriter, writeStructuredLog } from "./log.ts";
 import {
   channelThreadIntent,
   conversationId,
@@ -21,13 +18,7 @@ import {
   isSupportedDirectMessage,
   stripBotMention,
 } from "./messages.ts";
-import {
-  eventFiles,
-  SlackAuthenticationError,
-  type SlackClient,
-  SlackOperationRunner,
-  userFacingAgentError,
-} from "./slack-transport.ts";
+import type { ScheduleService } from "./schedules.ts";
 import { SlackCatchUp, type SlackCatchUpConfig } from "./slack-catch-up.ts";
 import { loadWorkspaceEmoji, publishSlackOperatorExchange } from "./slack-delivery.ts";
 import {
@@ -37,6 +28,15 @@ import {
 } from "./slack-dm.ts";
 import { inspectSlackConversation, readSlackThreadHistoryPage } from "./slack-inspection.ts";
 import { SlackRequestPipeline } from "./slack-request.ts";
+import {
+  eventFiles,
+  SlackAuthenticationError,
+  type SlackClient,
+  SlackOperationRunner,
+  userFacingAgentError,
+} from "./slack-transport.ts";
+import { SlackUserDirectory } from "./slack-user-directory.ts";
+import { ThreadReplyStore } from "./thread-reply-store.ts";
 
 export { SlackAuthenticationError, userFacingAgentError };
 

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type AgentBackend, QueuedAgentBackend } from "../src/agent.ts";
-import { defaultSocketPath, loadConfig, type AgentMode } from "../src/config.ts";
+import { type AgentMode, defaultSocketPath, loadConfig } from "../src/config.ts";
 
 const workspace = join(process.cwd(), "test");
 const valid = {

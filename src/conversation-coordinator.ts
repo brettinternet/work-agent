@@ -1,6 +1,6 @@
 import {
-  AgentCancelledError,
   type AgentAdmission,
+  AgentCancelledError,
   type AgentCommand,
   type AgentRequest,
   type AgentRunObserver,
@@ -11,7 +11,13 @@ import {
 import { LOCAL_OPERATOR_ID } from "./local-protocol.ts";
 
 export type ConversationEventType =
-  "queued" | "started" | "tool-use" | "response" | "failure" | "warning" | "cancellation";
+  | "queued"
+  | "started"
+  | "tool-use"
+  | "response"
+  | "failure"
+  | "warning"
+  | "cancellation";
 
 export type ConversationRequesterKind = "slack" | "operator";
 

@@ -1,4 +1,4 @@
-import { startApplication, type RunningApplication, type ShutdownStage } from "./application.ts";
+import { type RunningApplication, type ShutdownStage, startApplication } from "./application.ts";
 import { loadConfig } from "./config.ts";
 import { type LogWriter, writeStructuredLog } from "./log.ts";
 

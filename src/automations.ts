@@ -327,7 +327,7 @@ export class AutomationService {
         const fieldValue = observation.fields[item.condition.field];
         if (typeof fieldValue !== "string") throw new Error("Condition field unavailable");
         value = fieldValue;
-      } catch (error) {
+      } catch {
         if (this.stopped || signal?.aborted) {
           if (this.items.get(item.id) === item && item.nextAt === claimedNextAt) {
             item.nextAt = previousNextAt;

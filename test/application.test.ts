@@ -1,12 +1,12 @@
 import { describe, expect, mock, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import type { AutomationService } from "../src/automations.ts";
-import type { AbuseGate } from "../src/abuse-gate.ts";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AbuseGate } from "../src/abuse-gate.ts";
 import type { QueueSnapshot } from "../src/agent.ts";
 import { resolveServiceStatePaths, resolveStateDir, startApplication } from "../src/application.ts";
+import type { AutomationService } from "../src/automations.ts";
 import type { Config } from "../src/config.ts";
 import type { StructuredLog } from "../src/log.ts";
 import { McpContextProvider } from "../src/mcp-context.ts";

@@ -1,5 +1,5 @@
-import { Type } from "typebox";
 import type { InlineExtension } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 import type { Automation, AutomationInput } from "./automations.ts";
 
 export const AUTOMATION_TOOL = "slack_manage_automations";

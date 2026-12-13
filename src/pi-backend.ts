@@ -22,7 +22,13 @@ import type {
   TurnUsage,
 } from "./agent.ts";
 import { prepareTextPrompt } from "./agent-prompt.ts";
-import { brokeredTools, type BrokeredToolsOptions } from "./brokered-commands.ts";
+import {
+  AUTOMATION_TOOL,
+  type AutomationActions,
+  type AutomationKind,
+  slackAutomationTool,
+} from "./automation-tool.ts";
+import { type BrokeredToolsOptions, brokeredTools } from "./brokered-commands.ts";
 import { LOCAL_CAPABILITY_TOOLS } from "./capability-bridge.ts";
 import type { AgentCommandMode, AgentMode } from "./config.ts";
 import { ConversationStore } from "./conversation-store.ts";
@@ -31,15 +37,9 @@ import {
   type DirectMessageSender,
   slackDirectMessageTool,
 } from "./direct-message-tool.ts";
-import { SCHEDULE_TOOL, slackScheduleTool, type ScheduleActions } from "./schedule-tool.ts";
-import {
-  AUTOMATION_TOOL,
-  slackAutomationTool,
-  type AutomationActions,
-  type AutomationKind,
-} from "./automation-tool.ts";
 import { GITHUB_PR_TOOL, type GitHubPrReader, githubPrTool } from "./github-pr-tool.ts";
-import { type DiscoveredMcpTool, McpContextProvider, mcpContextTools } from "./mcp-context.ts";
+import { type DiscoveredMcpTool, type McpContextProvider, mcpContextTools } from "./mcp-context.ts";
+import { SCHEDULE_TOOL, type ScheduleActions, slackScheduleTool } from "./schedule-tool.ts";
 import {
   slackThreadHistoryTool,
   THREAD_HISTORY_TOOL,

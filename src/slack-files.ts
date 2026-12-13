@@ -117,6 +117,7 @@ function validateFilename(value: string | undefined): string {
     value.length > SLACK_FILE_LIMITS.maxFilenameLength ||
     value === "." ||
     value === ".." ||
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: reject path separators and ASCII control characters in attachment filenames
     /[\\/\0-\x1f\x7f]/.test(value)
   ) {
     throw new Error("file name is unsafe or too long");

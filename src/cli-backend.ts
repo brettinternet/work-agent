@@ -1,12 +1,8 @@
-import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import type { CapabilityBridgeOptions, TurnCapabilityBridge } from "./capability-bridge.ts";
-import { terminateProcessTree, type SandboxedJsonlExit } from "./cli-process.ts";
-import { ConversationStore } from "./conversation-store.ts";
-import { resolveBackendServiceDir } from "./seatbelt.ts";
 import type {
   AgentBackend,
   AgentRequest,
@@ -14,7 +10,11 @@ import type {
   ConversationSummary,
   SessionCommand,
 } from "./agent.ts";
+import type { CapabilityBridgeOptions, TurnCapabilityBridge } from "./capability-bridge.ts";
+import { type SandboxedJsonlExit, terminateProcessTree } from "./cli-process.ts";
 import type { AgentMode } from "./config.ts";
+import { ConversationStore } from "./conversation-store.ts";
+import { resolveBackendServiceDir } from "./seatbelt.ts";
 
 const SANDBOX_PROFILE = "sandbox.sb";
 const STORE_FILE = "conversations.json";
@@ -84,9 +84,9 @@ export function finitePositive(value: unknown): number | undefined {
 }
 
 /** Shared lifecycle for macOS Seatbelt-confined CLI backends. */
-export abstract class SandboxedCliBackend<
-  TStored extends { lastActiveAt: number },
-> implements AgentBackend {
+export abstract class SandboxedCliBackend<TStored extends { lastActiveAt: number }>
+  implements AgentBackend
+{
   protected readonly executable: string;
   protected readonly home: string;
   protected readonly serviceDir: string;

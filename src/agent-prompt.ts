@@ -2,10 +2,10 @@ import type { AgentAttachment } from "./agent.ts";
 
 export function prepareTextPrompt(
   parts: readonly (string | undefined)[],
-  attachments: readonly AgentAttachment[] = [],
+  attachments: readonly AgentAttachment[] | undefined,
   fallback: string,
 ): string {
-  const files = attachments
+  const files = (attachments ?? [])
     .filter((attachment) => attachment.kind === "text")
     .map((attachment) =>
       [

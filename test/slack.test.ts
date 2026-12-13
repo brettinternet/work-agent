@@ -4,33 +4,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbuseGate } from "../src/abuse-gate.ts";
 import {
+  type AgentBackend,
   AgentBudgetExceededError,
   AgentCancelledError,
+  type AgentRunObserver,
   AgentTimeoutError,
+  type CancellableAgentBackend,
   ConversationQueueFullError,
   GlobalQueueFullError,
+  QueuedAgentBackend,
+  type QueueLimits,
   QueueWaitTimeoutError,
   RateLimitError,
   RequesterLimitError,
-  type AgentBackend,
-  type AgentRunObserver,
-  type CancellableAgentBackend,
-  type QueueLimits,
-  QueuedAgentBackend,
   type TurnBudget,
 } from "../src/agent.ts";
+import { AutomationService } from "../src/automations.ts";
 import type { RequestLog, StructuredLog } from "../src/log.ts";
 import { CHANNEL_REPLY_GUIDANCE, SLACK_MESSAGE_LIMIT } from "../src/messages.ts";
 import { ScheduleService } from "../src/schedules.ts";
-import { AutomationService } from "../src/automations.ts";
 
-interface SlackEventHandler {
-  (input: {
-    body: { event_id: string };
-    event: Record<string, unknown>;
-    client: SlackClient;
-  }): Promise<void>;
-}
+type SlackEventHandler = (input: {
+  body: { event_id: string };
+  event: Record<string, unknown>;
+  client: SlackClient;
+}) => Promise<void>;
 
 interface SlackClient {
   chat: {
@@ -67,10 +65,12 @@ class MockSlackApp {
   readonly receiver: MockSocketModeReceiver;
   readonly client = {
     auth: {
-      test: mock(async (): Promise<{ user_id?: string; bot_id?: string }> => ({
-        user_id: "U_BOT",
-        bot_id: "B_BOT",
-      })),
+      test: mock(
+        async (): Promise<{ user_id?: string; bot_id?: string }> => ({
+          user_id: "U_BOT",
+          bot_id: "B_BOT",
+        }),
+      ),
     },
     emoji: { list: mock(async () => ({ emoji: {} as Record<string, string> })) },
     chat: {
@@ -87,9 +87,11 @@ class MockSlackApp {
     conversations: {
       leave: mock(async () => ({ ok: true })),
       info: mock(async () => ({ channel: { name: "engineering" } })),
-      replies: mock(async (): Promise<{ messages: Record<string, unknown>[] }> => ({
-        messages: [],
-      })),
+      replies: mock(
+        async (): Promise<{ messages: Record<string, unknown>[] }> => ({
+          messages: [],
+        }),
+      ),
       history: mock(
         async (
           _options?: Record<string, unknown>,
@@ -132,8 +134,9 @@ mock.module("@slack/bolt", () => ({
   SocketModeReceiver: MockSocketModeReceiver,
 }));
 
-const { SlackAgent, SlackAuthenticationError, userFacingAgentError } =
-  await import("../src/slack.ts");
+const { SlackAgent, SlackAuthenticationError, userFacingAgentError } = await import(
+  "../src/slack.ts"
+);
 const { HealthState } = await import("../src/health.ts");
 
 function client(): SlackClient {

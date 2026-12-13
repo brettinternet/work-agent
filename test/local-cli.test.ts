@@ -6,17 +6,17 @@ import { join } from "node:path";
 import { type AgentBackend, QueuedAgentBackend } from "../src/agent.ts";
 import { AutomationService } from "../src/automations.ts";
 import { ConversationCoordinator } from "../src/conversation-coordinator.ts";
-import { LocalControlServer } from "../src/local-control.ts";
 import {
-  ConversationEventFormatter,
   auditDms,
+  ConversationEventFormatter,
   formatHistory,
   formatSessions,
   main,
   parseArguments,
 } from "../src/local-cli.ts";
-import { isLocalServerMessage, LOCAL_PROTOCOL_VERSION } from "../src/local-protocol.ts";
 import type { LocalClient } from "../src/local-client.ts";
+import { LocalControlServer } from "../src/local-control.ts";
+import { isLocalServerMessage, LOCAL_PROTOCOL_VERSION } from "../src/local-protocol.ts";
 
 describe("slack-desk argument parsing", () => {
   test("accepts both --socket forms across all subcommands and rejects unusable invocations", () => {

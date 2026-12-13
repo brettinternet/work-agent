@@ -16,8 +16,7 @@ jobs:
         with:
           cache: true
       - run: bun install --frozen-lockfile
-      - run: task check
-      - run: task test
+      - run: task ci
 
   seatbelt:
     runs-on: macos-latest

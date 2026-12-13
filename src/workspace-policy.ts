@@ -20,8 +20,8 @@ import {
   detectSupportedImageMimeTypeFromFile,
   type FindOperations,
   formatSize,
-  getAgentDir,
   type GrepToolDetails,
+  getAgentDir,
   type InlineExtension,
   type LsOperations,
   type ReadOperations,
@@ -340,7 +340,7 @@ function createWorkspaceFindToolDefinition(workspace: string) {
       const args = ["--color=never", "--hidden"];
 
       let insideGitRepo = false;
-      for (let current = searchPath; ;) {
+      for (let current = searchPath; ; ) {
         if (await pathExists(join(current, ".git"))) {
           insideGitRepo = true;
           break;

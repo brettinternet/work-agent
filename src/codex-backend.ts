@@ -1,13 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import type { AgentAttachment, AgentRequest, AgentRunObserver, TurnUsage } from "./agent.ts";
 import { prepareTextPrompt } from "./agent-prompt.ts";
-import {
-  defaultCliBackendHome,
-  finitePositive,
-  SandboxedCliBackend,
-  type CliBackendOptions,
-  type SandboxedCliBackendSpec,
-} from "./cli-backend.ts";
 import {
   CAPABILITY_BRIDGE_SERVER_NAME,
   CAPABILITY_BRIDGE_TOKEN_ENV_VAR,
@@ -15,9 +9,15 @@ import {
   startTurnCapabilityBridge,
   type TurnCapabilityBridge,
 } from "./capability-bridge.ts";
+import {
+  type CliBackendOptions,
+  defaultCliBackendHome,
+  finitePositive,
+  SandboxedCliBackend,
+  type SandboxedCliBackendSpec,
+} from "./cli-backend.ts";
 import { runSandboxedJsonl } from "./cli-process.ts";
 import { seatbeltProfile, writeVerifiedPolicyFile } from "./seatbelt.ts";
-import type { AgentAttachment, AgentRequest, AgentRunObserver, TurnUsage } from "./agent.ts";
 
 interface StoredConversation {
   threadId: string;

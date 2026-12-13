@@ -1,5 +1,5 @@
-import { Type } from "typebox";
 import type { InlineExtension } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 import type { DirectMessage, DirectMessageReceipt } from "./agent.ts";
 
 export const DIRECT_MESSAGE_TOOL = "slack_send_direct_message";

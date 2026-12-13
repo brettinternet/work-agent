@@ -2,33 +2,25 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants, realpathSync } from "node:fs";
 import { access, lstat, mkdir, readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { promisify } from "node:util";
 import { createConnection, createServer } from "node:net";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import {
-  getAgentDir,
-  ModelRuntime,
-  readStoredCredential,
-  SettingsManager,
-} from "@earendil-works/pi-coding-agent";
+import { promisify } from "node:util";
 import type {
   AuthOperationOptions,
   Credential,
   CredentialInfo,
   CredentialStore,
 } from "@earendil-works/pi-ai";
+import {
+  getAgentDir,
+  ModelRuntime,
+  readStoredCredential,
+  SettingsManager,
+} from "@earendil-works/pi-coding-agent";
 import { WebClient } from "@slack/web-api";
 import { z } from "zod";
 import { BACKENDS } from "./backend-table.ts";
-import { checkGithubReadiness } from "./github-client.ts";
-import {
-  codexProcessEnvironment,
-  codexSandboxProfile,
-  codexSupportsMcpBridge,
-  codexSupportsSystemPrompt,
-  defaultCodexHome,
-} from "./codex-backend.ts";
 import {
   claudeProcessEnvironment,
   claudeSandboxProfile,
@@ -36,8 +28,16 @@ import {
   claudeSupportsSystemPrompt,
   defaultClaudeHome,
 } from "./claude-backend.ts";
-import { loadConfig, type Config } from "./config.ts";
+import {
+  codexProcessEnvironment,
+  codexSandboxProfile,
+  codexSupportsMcpBridge,
+  codexSupportsSystemPrompt,
+  defaultCodexHome,
+} from "./codex-backend.ts";
+import { type Config, loadConfig } from "./config.ts";
 import { isConversationStoreCorrupt } from "./conversation-store.ts";
+import { checkGithubReadiness } from "./github-client.ts";
 import type { ReadinessStatus } from "./health.ts";
 import {
   isLocalServerMessage,
@@ -163,12 +163,14 @@ export async function workspaceCredentialOverlap(
           ],
         ]
       : []),
-    ...Object.values(BACKENDS).flatMap((backend): Array<[string, string]> => [
-      [backend.storageSetting, backend.sessionHome(config)],
-      ...(backend.serviceDir
-        ? [[`${backend.label} service directory`, backend.serviceDir(config)] as [string, string]]
-        : []),
-    ]),
+    ...Object.values(BACKENDS).flatMap(
+      (backend): Array<[string, string]> => [
+        [backend.storageSetting, backend.sessionHome(config)],
+        ...(backend.serviceDir
+          ? [[`${backend.label} service directory`, backend.serviceDir(config)] as [string, string]]
+          : []),
+      ],
+    ),
     ["the local control socket directory", dirname(config.socketPath)],
     [
       "the service environment file",

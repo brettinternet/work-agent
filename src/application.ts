@@ -1,41 +1,41 @@
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { AbuseGate } from "./abuse-gate.ts";
 import {
   type CancellableAgentBackend,
   type ConversationInspector,
   type DirectMessage,
   type DirectMessageReceipt,
-  type QueueSnapshot,
   QueuedAgentBackend,
+  type QueueSnapshot,
 } from "./agent.ts";
-import { AbuseGate } from "./abuse-gate.ts";
+import { AutomationService } from "./automations.ts";
 import { BACKENDS } from "./backend-table.ts";
-import type { DmAuditConversationsPage, DmAuditMessagesPage, DmAuditQuery } from "./dm-audit.ts";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { homedir } from "node:os";
 import type { Config } from "./config.ts";
 import { ConversationCoordinator } from "./conversation-coordinator.ts";
+import type { DmAuditConversationsPage, DmAuditMessagesPage, DmAuditQuery } from "./dm-audit.ts";
 import {
   checkClaudeReadiness,
   checkCodexReadiness,
   checkPiReadiness,
   workspaceCredentialOverlap,
 } from "./doctor.ts";
-import { HealthState, startHealthServer } from "./health.ts";
-import { LocalControlServer } from "./local-control.ts";
-import { LOCAL_OPERATOR_ID } from "./local-protocol.ts";
-import {
-  loadSlackUsers,
-  SlackUserDirectory,
-  type SlackDirectoryUser,
-} from "./slack-user-directory.ts";
-import { findPeople, type PersonMatch } from "./people-lookup.ts";
-import { type LogWriter, writeStructuredLog } from "./log.ts";
-import { SlackAgent } from "./slack.ts";
-import { ScheduleService } from "./schedules.ts";
-import { AutomationService } from "./automations.ts";
-import { linearIssueSource } from "./linear-automation-source.ts";
 import { githubSources } from "./github-automation-source.ts";
 import { checkGithubReadiness, githubCliClient, githubJsonLookup } from "./github-client.ts";
+import { HealthState, startHealthServer } from "./health.ts";
+import { linearIssueSource } from "./linear-automation-source.ts";
+import { LocalControlServer } from "./local-control.ts";
+import { LOCAL_OPERATOR_ID } from "./local-protocol.ts";
+import { type LogWriter, writeStructuredLog } from "./log.ts";
 import { type McpConfig, McpContextProvider } from "./mcp-context.ts";
+import { findPeople, type PersonMatch } from "./people-lookup.ts";
+import { ScheduleService } from "./schedules.ts";
+import { SlackAgent } from "./slack.ts";
+import {
+  loadSlackUsers,
+  type SlackDirectoryUser,
+  SlackUserDirectory,
+} from "./slack-user-directory.ts";
 
 interface SlackLifecycle extends Partial<ConversationInspector> {
   start(): Promise<void>;

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { slackAutomationTool } from "../src/automation-tool.ts";
 import {
   type Automation,
   AutomationService,
@@ -9,7 +10,6 @@ import {
   COMPLETED_AUTOMATION_RETENTION_MS,
   MAX_RETAINED_COMPLETED_AUTOMATIONS,
 } from "../src/automations.ts";
-import { slackAutomationTool } from "../src/automation-tool.ts";
 import { linearIssueSource } from "../src/linear-automation-source.ts";
 import type { McpContextProvider } from "../src/mcp-context.ts";
 

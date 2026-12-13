@@ -1,14 +1,14 @@
 #!/usr/bin/env bun
 import { createInterface } from "node:readline";
-import type { ConversationSummary, DirectMessageReceipt } from "./agent.ts";
-import { defaultSocketPath } from "./config.ts";
-import type { Automation } from "./automations.ts";
-import type { Schedule, ScheduleInput } from "./schedules.ts";
 import type { AbuseSnapshot } from "./abuse-gate.ts";
+import type { ConversationSummary, DirectMessageReceipt } from "./agent.ts";
+import type { Automation } from "./automations.ts";
+import { defaultSocketPath } from "./config.ts";
+import type { ConversationEvent } from "./conversation-coordinator.ts";
 import type { DmAuditConversationsPage, DmAuditMessage, DmAuditMessagesPage } from "./dm-audit.ts";
 import { IDENTITY_USAGE, runIdentityCommand } from "./identity-cli.ts";
 import { LocalClient } from "./local-client.ts";
-import type { ConversationEvent } from "./conversation-coordinator.ts";
+import type { Schedule, ScheduleInput } from "./schedules.ts";
 
 const USAGE = "Usage: slack-desk --help";
 const HELP = `Usage: slack-desk [--socket <path>] <command> [options]
@@ -74,9 +74,13 @@ function isHelpTokens(rawArgs: readonly string[], tokens: readonly string[]): bo
 }
 
 function terminalText(text: string): string {
-  return text
-    .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|[@-_])/g, "")
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
+  return (
+    text
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI escape sequences before terminal display
+      .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|[@-_])/g, "")
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ASCII/C1 control characters before terminal display
+      .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")
+  );
 }
 
 function terminalLine(text: string): string {
@@ -595,7 +599,7 @@ export async function auditDms(
           let threadOldest = effectiveOldest();
           if (Number(threadOldest) >= Number(until)) continue;
           let threadCursor: string | undefined;
-          do {
+          for (;;) {
             const replies = (await client.request("dm-audit-messages", {
               channel: conversation.channel,
               userId: conversation.recipientId,
@@ -622,7 +626,7 @@ export async function auditDms(
               break;
             }
             if (!threadCursor && Number(threadOldest) >= Number(until)) break;
-          } while (true);
+          }
         }
         latest = history.nextLatest;
       } while (

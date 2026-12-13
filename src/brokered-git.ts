@@ -1,15 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { formatSize, generateUnifiedPatch } from "@earendil-works/pi-coding-agent";
-import type { GitSlackIdentityResolver } from "./git-slack-identities.ts";
-import {
-  type BrokeredCommandExecutor,
-  executeBrokeredCommand,
-  git,
-  MAX_CAPTURE_BYTES,
-  present,
-  rawGit,
-} from "./brokered-runner.ts";
 import {
   boundedInteger,
   contributorLabels,
@@ -25,6 +16,15 @@ import {
   shortlogContributors,
 } from "./brokered-git-common.ts";
 import { runGitInsightAction } from "./brokered-git-insights.ts";
+import {
+  type BrokeredCommandExecutor,
+  executeBrokeredCommand,
+  git,
+  MAX_CAPTURE_BYTES,
+  present,
+  rawGit,
+} from "./brokered-runner.ts";
+import type { GitSlackIdentityResolver } from "./git-slack-identities.ts";
 
 export const GIT_ACTIONS = [
   "overview",
@@ -77,7 +77,7 @@ export interface GitInspectInput {
 function formatChangedFiles(output: string, repository: string, workspace: string): string {
   const records = output.split("\0").filter(Boolean);
   const visible: string[] = [];
-  for (let index = 0; index < records.length;) {
+  for (let index = 0; index < records.length; ) {
     const status = records[index++] ?? "?";
     const first = records[index++];
     const second = status.startsWith("R") || status.startsWith("C") ? records[index++] : undefined;
@@ -192,7 +192,7 @@ export async function runGitInspection(
           [
             "branch",
             "--sort=-committerdate",
-            `--format=%(if)%(HEAD)%(then)* %(else)  %(end)%(refname:short)  %(objectname:short)  %(subject)`,
+            "--format=%(if)%(HEAD)%(then)* %(else)  %(end)%(refname:short)  %(objectname:short)  %(subject)",
           ],
           signal,
           execute,

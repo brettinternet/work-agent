@@ -11,48 +11,99 @@ tasks:
     cmd: task -l
 
   init:
-    desc: Install dependencies and set up the repository
-    deps:
+    desc: Install pinned tools, dependencies, and Git hooks
+    aliases: [setup]
+    cmds:
       - task: setup:init
 
   start:
     desc: Start SlackDeskBot
-    cmd: bun run start
+    cmd: mise exec bun -- bun run start
 
   doctor:
     desc: Validate local setup without starting the service
-    cmd: bun src/doctor-cli.ts
+    cmd: mise exec bun -- bun src/doctor-cli.ts
 
   service:install:
     desc: Install and start the supported macOS LaunchAgent
-    cmd: bun scripts/install-launch-agent.ts
+    cmd: mise exec bun -- bun scripts/service.ts install
+
+  service:start:
+    desc: Start the installed macOS LaunchAgent
+    cmd: mise exec bun -- bun scripts/service.ts start
+
+  service:stop:
+    desc: Stop the macOS LaunchAgent
+    cmd: mise exec bun -- bun scripts/service.ts stop
+
+  service:restart:
+    desc: Gracefully restart the macOS LaunchAgent
+    cmd: mise exec bun -- bun scripts/service.ts restart
+
+  service:status:
+    desc: Inspect macOS LaunchAgent state, PID, and log paths
+    cmd: mise exec bun -- bun scripts/service.ts status
+
+  service:logs:
+    desc: Show recent macOS LaunchAgent stdout/stderr logs
+    cmd: mise exec bun -- bun scripts/service.ts logs
+
+  service:uninstall:
+    desc: Stop and remove the macOS LaunchAgent plist
+    cmd: mise exec bun -- bun scripts/service.ts uninstall
 
   mcp:install:
     desc: Install the stable local MCP launcher for coding agents
-    cmd: bun scripts/install-mcp-launcher.ts
+    cmd: mise exec bun -- bun scripts/install-mcp-launcher.ts
 
-  check:
-    desc: Run type, formatting, and configuration checks
+  typecheck:
+    desc: Run TypeScript type checks
+    cmd: mise exec bun -- bun run typecheck
+
+  check:scripts:
+    desc: Lint and format-check TypeScript, JSON, and shell scripts
     cmds:
-      - bun run check
-      - mise exec prettier -- prettier --check --ignore-unknown .
-      - task: check:config
+      - mise exec biome -- biome check
+      - mise exec shellcheck -- shellcheck scripts/*.sh
+
+  check:format:
+    desc: Check YAML and Markdown formatting with Prettier
+    cmd: mise exec prettier -- prettier --check "**/*.{yaml,yml,md}"
 
   check:config:
     desc: Validate deployment and configuration documents
-    cmd: bun test test/config-documents.test.ts
+    cmd: mise exec bun -- bun test test/config-documents.test.ts
+
+  check:
+    desc: Run static, formatting, type, and configuration checks
+    cmds:
+      - task: check:scripts
+      - task: check:format
+      - task: typecheck
+      - task: check:config
 
   check:staged:
-    desc: Run checks only for staged files
+    desc: Run fast pre-commit checks scoped to staged files
     aliases: [check-staged]
     cmd: mise exec lefthook -- lefthook run pre-commit
 
   fix:
-    desc: Format staged files
-    cmd: >-
-      git diff --cached --name-only --diff-filter=ACMR -z |
-      xargs -0 sh -c 'test "$#" -eq 0 || exec mise exec prettier -- prettier --write --ignore-unknown -- "$@"' sh
+    desc: Auto-format and apply safe lint fixes across the project
+    cmds:
+      - mise exec biome -- biome check --write
+      - mise exec prettier -- prettier --write "**/*.{yaml,yml,md}"
+
+  security:
+    desc: Scan Git history for leaked secrets
+    cmd: mise exec betterleaks -- betterleaks git --redact --verbose --no-banner
 
   test:
-    desc: Run tests
-    cmd: bun test
+    desc: Run all tests with Bun
+    cmd: mise exec bun -- bun test
+
+  ci:
+    desc: Full local and CI gate (security, static checks, and tests)
+    cmds:
+      - task: security
+      - task: check
+      - task: test

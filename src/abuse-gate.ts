@@ -6,7 +6,13 @@ import { type LogWriter, writeStructuredLog } from "./log.ts";
 
 /** Bounded reason codes; prompts and file contents are never recorded. */
 export type AbuseReason =
-  "duplicate" | "spam" | "high_budget" | "usage_budget" | "cooldown" | "blocked" | TurnBudgetReason;
+  | "duplicate"
+  | "spam"
+  | "high_budget"
+  | "usage_budget"
+  | "cooldown"
+  | "blocked"
+  | TurnBudgetReason;
 
 export type RejectionReason = Extract<
   AbuseReason,

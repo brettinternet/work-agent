@@ -4,8 +4,8 @@ import { dirname, join } from "node:path";
 import { type BrokeredCommandExecutor, runHardenedGit } from "./brokered-commands.ts";
 import {
   loadSlackUsers,
-  SlackUserDirectory,
   type SlackDirectoryUser,
+  SlackUserDirectory,
   type SlackUserLoader,
 } from "./slack-user-directory.ts";
 
@@ -101,7 +101,11 @@ export function linkIdentity(path: string, slackUserId: string, gitEmail: string
   for (const entry of Object.values(config.users)) {
     entry.git_emails = entry.git_emails.filter((existing) => existing !== email);
   }
-  const entry = (config.users[slackUserId] ??= { git_emails: [] });
+  let entry = config.users[slackUserId];
+  if (!entry) {
+    entry = { git_emails: [] };
+    config.users[slackUserId] = entry;
+  }
   entry.git_emails = [...new Set([...entry.git_emails, email])].sort();
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileSync(path, Bun.YAML.stringify(config), { encoding: "utf8", mode: 0o600 });

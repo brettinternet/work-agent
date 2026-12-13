@@ -1,5 +1,6 @@
-import { spawn } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { realpathSync, statSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { formatSize, truncateHead } from "@earendil-works/pi-coding-agent";
 import { signalProcessTree, terminateProcessTree } from "./cli-process.ts";
 import { gitSeatbeltProfile } from "./seatbelt.ts";
@@ -7,7 +8,49 @@ import { gitSeatbeltProfile } from "./seatbelt.ts";
 export const COMMAND_TIMEOUT_MS = 10_000;
 export const MAX_CAPTURE_BYTES = 1024 * 1024;
 const FORCE_KILL_DELAY_MS = 1_000;
-export const GIT = "/usr/bin/git";
+
+const TRUSTED_DARWIN_GIT_PREFIXES = [
+  "/Applications/Xcode",
+  "/Library/Developer/",
+  "/usr/bin/git",
+] as const;
+
+/**
+ * Resolves the trusted system Git binary. On macOS, `/usr/bin/git` is an
+ * `xcrun` shim that tries to write `/tmp/xcrun_db-*` and invoke `xcodebuild`
+ * when run inside a read-only Seatbelt profile, so resolve the underlying
+ * Apple Developer / CommandLineTools binary once when available.
+ */
+function resolveSystemGit(): string {
+  if (process.platform !== "darwin") return "/usr/bin/git";
+  const candidates: string[] = [];
+  try {
+    const found = execFileSync("/usr/bin/xcrun", ["--find", "git"], {
+      encoding: "utf8",
+      timeout: 5_000,
+      env: { PATH: "/usr/bin:/bin" },
+    }).trim();
+    if (found) candidates.push(found);
+  } catch {
+    // Fall back to fixed CommandLineTools / system path.
+  }
+  candidates.push("/Library/Developer/CommandLineTools/usr/bin/git", "/usr/bin/git");
+  for (const candidate of candidates) {
+    if (!isAbsolute(candidate)) continue;
+    try {
+      const canonical = realpathSync(candidate);
+      if (
+        TRUSTED_DARWIN_GIT_PREFIXES.some((prefix) => canonical.startsWith(prefix)) &&
+        statSync(canonical).isFile()
+      ) {
+        return canonical;
+      }
+    } catch {}
+  }
+  return "/usr/bin/git";
+}
+
+export const GIT = resolveSystemGit();
 
 export interface BrokeredCommandSpec {
   executable: string;

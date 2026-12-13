@@ -9,14 +9,14 @@ import {
 } from "./messages.ts";
 import {
   type DeliveryResult,
-  errorType,
   type ExecutionResult,
+  errorType,
   type InboundSlackMessage,
   requestUserMentions,
   type SlackClient,
-  slackDestination,
   type SlackHistoryMessage,
   type SlackOperationRunner,
+  slackDestination,
 } from "./slack-transport.ts";
 
 const MAX_EXPLICIT_MENTION_PAGES = 10;

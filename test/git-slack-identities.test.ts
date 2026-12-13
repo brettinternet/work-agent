@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrokeredCommandExecutor, BrokeredCommandSpec } from "../src/brokered-commands.ts";
+import { GIT } from "../src/brokered-runner.ts";
 import {
   GitSlackIdentityResolver,
   gitAuthors,
@@ -11,8 +12,8 @@ import {
   loadExplicitIdentities,
   projectIdentityPath,
 } from "../src/git-slack-identities.ts";
-import { SlackUserDirectory } from "../src/slack-user-directory.ts";
 import { runIdentityCommand } from "../src/identity-cli.ts";
+import { SlackUserDirectory } from "../src/slack-user-directory.ts";
 
 const temporaryDirectories: string[] = [];
 
@@ -171,7 +172,7 @@ describe("Git-to-Slack identities", () => {
       { name: "Author", email: "author@example.com" },
     ]);
     expect(authorCalls).toHaveLength(1);
-    expect(authorCalls[0]?.executable).toBe("/usr/bin/git");
+    expect(authorCalls[0]?.executable).toBe(GIT);
     expect(authorCalls[0]?.sandbox).toEqual({ kind: "git-read-only", repository: canonicalRepo });
     expect(authorCalls[0]?.arguments).toContain("--no-pager");
     expect(authorCalls[0]?.arguments).toContain("core.hooksPath=/dev/null");
@@ -192,7 +193,7 @@ describe("Git-to-Slack identities", () => {
       execute: cliExecute,
     });
     expect(cliCalls).toHaveLength(1);
-    expect(cliCalls[0]?.executable).toBe("/usr/bin/git");
+    expect(cliCalls[0]?.executable).toBe(GIT);
     expect(cliCalls[0]?.sandbox).toEqual({ kind: "git-read-only", repository: canonicalRepo });
     expect(cliCalls[0]?.arguments).toContain("--no-pager");
     expect(cliCalls[0]?.arguments).toContain("core.hooksPath=/dev/null");

@@ -8,16 +8,16 @@ import {
   stripBotMention,
 } from "./messages.ts";
 import { SlackCatchUpStore } from "./slack-catch-up-store.ts";
-import type { ThreadReplyStore } from "./thread-reply-store.ts";
 import {
   errorType,
   type InboundSlackMessage,
-  slackApiError,
   type SlackClient,
   type SlackConversation,
   type SlackHistoryMessage,
   type SlackOperationRunner,
+  slackApiError,
 } from "./slack-transport.ts";
+import type { ThreadReplyStore } from "./thread-reply-store.ts";
 
 const DEFAULT_CATCH_UP_LOOKBACK_MS = 24 * 60 * 60 * 1_000;
 const DEFAULT_CATCH_UP_COOLDOWN_MS = 5 * 60 * 1_000;

@@ -1,24 +1,24 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import type { AgentAttachment, AgentRequest, AgentRunObserver, ToolUseKind } from "./agent.ts";
 import { prepareTextPrompt } from "./agent-prompt.ts";
-import {
-  defaultCliBackendHome,
-  finitePositive,
-  SandboxedCliBackend,
-  type CliBackendOptions,
-  type SandboxedCliBackendSpec,
-} from "./cli-backend.ts";
 import {
   hasTurnCapabilities,
   isClaudeBridgedToolName,
   startTurnCapabilityBridge,
   type TurnCapabilityBridge,
 } from "./capability-bridge.ts";
+import {
+  type CliBackendOptions,
+  defaultCliBackendHome,
+  finitePositive,
+  SandboxedCliBackend,
+  type SandboxedCliBackendSpec,
+} from "./cli-backend.ts";
 import { runSandboxedJsonl } from "./cli-process.ts";
+import type { AgentMode } from "./config.ts";
 import { seatbeltProfile, writeVerifiedPolicyFile } from "./seatbelt.ts";
 import { claudeSensitiveReadPermissions } from "./sensitive-paths.ts";
-import type { AgentAttachment, AgentRequest, AgentRunObserver, ToolUseKind } from "./agent.ts";
-import type { AgentMode } from "./config.ts";
 
 const SETTINGS_FILE = "settings.json";
 

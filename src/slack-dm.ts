@@ -4,14 +4,14 @@ import type { DmAuditConversationsPage, DmAuditMessagesPage, DmAuditQuery } from
 import { type LogWriter, writeStructuredLog } from "./log.ts";
 import { formatSlackText, slackUserMentions, splitSlackMessage } from "./messages.ts";
 import { participantFromUser } from "./slack-inspection.ts";
-import { SlackUserDirectory, slackDirectoryUserFromApi } from "./slack-user-directory.ts";
 import {
-  slackApiError,
   type SlackClient,
   type SlackConversation,
   type SlackHistoryMessage,
   type SlackOperationRunner,
+  slackApiError,
 } from "./slack-transport.ts";
+import { type SlackUserDirectory, slackDirectoryUserFromApi } from "./slack-user-directory.ts";
 
 export interface SlackDirectMessageDeps {
   client: SlackClient;
@@ -48,7 +48,7 @@ export async function sendSlackDirectMessage(
   }
   let directoryUser = deps.userDirectory.getCachedUser(recipientId);
   if (!directoryUser) {
-    let user;
+    let user: Awaited<ReturnType<SlackClient["users"]["info"]>>["user"];
     try {
       user = (await deps.ops.slackOperation(deps.client.users.info({ user: recipientId }))).user;
     } catch (error) {

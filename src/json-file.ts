@@ -68,7 +68,8 @@ export interface JsonStateStoreThrowOptions<T> {
 }
 
 export type JsonStateStoreOptions<T> =
-  JsonStateStoreQuarantineOptions<T> | JsonStateStoreThrowOptions<T>;
+  | JsonStateStoreQuarantineOptions<T>
+  | JsonStateStoreThrowOptions<T>;
 
 /** Shared durable JSON state store with atomic writes and explicit corruption handling. */
 export class JsonStateStore<T> {

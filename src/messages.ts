@@ -31,7 +31,9 @@ export const HELP_MESSAGE = `SlackDeskBot commands:
 Send a prompt or attach a supported text/image file in a DM. In a channel, mention the bot to start or rejoin a thread. Clear requests in an active bot thread and answers to a question directed at you need no mention. For other follow-ups, use an @mention or \`laptop:\`.`;
 
 export type SlackCommand =
-  { kind: "agent"; command: AgentCommand } | { kind: "help" } | { kind: "unknown" };
+  | { kind: "agent"; command: AgentCommand }
+  | { kind: "help" }
+  | { kind: "unknown" };
 
 export function parseSlackCommand(text: string): SlackCommand | undefined {
   const value = text.trim().toLowerCase();
@@ -103,7 +105,7 @@ export function awaitsThreadReply(text: string): boolean {
       .split(/\n\s*\n/)
       .at(-1) ?? "";
   const prose = ending
-    .replace(/\u0000/g, "")
+    .replaceAll("\0", "")
     .replace(/`+[^`\n]*`+/g, "")
     .replace(/<https?:\/\/[^>\n]+>|https?:\/\/[^\s<>()]*[^\s<>().,!?;:'"]/gi, "");
   return /\?|\b(?:let me know|which (?:one|option)|would you like|should I)\b/i.test(prose);
@@ -117,9 +119,8 @@ export function threadReplyRecipient(text: string, requesterId: string): string 
       .split(/\n\s*\n/)
       .at(-1) ?? "";
   const addressedQuestion = /(?:^|[.!?]\s+)<@([A-Z0-9_]+)>[,:]?\s*[^.!?]*\?/g;
-  let match: RegExpExecArray | null;
   let recipient = requesterId;
-  while ((match = addressedQuestion.exec(ending))) recipient = match[1]!;
+  for (const match of ending.matchAll(addressedQuestion)) recipient = match[1]!;
   return recipient;
 }
 

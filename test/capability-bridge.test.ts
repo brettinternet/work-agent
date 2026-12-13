@@ -7,9 +7,9 @@ import { PassThrough } from "node:stream";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
-  AgentBudgetExceededError,
-  QueuedAgentBackend,
+  type AgentBudgetExceededError,
   type AgentRequest,
+  QueuedAgentBackend,
   type ToolUseKind,
 } from "../src/agent.ts";
 import {

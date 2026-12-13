@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import type { RunningApplication, ShutdownStage } from "../src/application.ts";
-import type { StructuredLog } from "../src/log.ts";
 import { shutdownApplication } from "../src/index.ts";
+import type { StructuredLog } from "../src/log.ts";
 
 function application(
   stop: (onStage?: (stage: ShutdownStage) => void) => Promise<void>,

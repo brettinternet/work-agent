@@ -36,9 +36,9 @@ export interface DirectMessageReceipt {
   ts: string;
 }
 
-import type { ScheduleActions } from "./schedule-tool.ts";
 import type { AutomationActions } from "./automation-tool.ts";
 import { LOCAL_OPERATOR_ID } from "./local-protocol.ts";
+import type { ScheduleActions } from "./schedule-tool.ts";
 
 export interface AgentConversationContext {
   schedules?: ScheduleActions;
@@ -96,7 +96,11 @@ export interface TurnBudget {
 }
 
 export type TurnBudgetReason =
-  "tool_budget" | "research_budget" | "output_budget" | "token_budget" | "cost_budget";
+  | "tool_budget"
+  | "research_budget"
+  | "output_budget"
+  | "token_budget"
+  | "cost_budget";
 
 export type ConversationStateName = "queued" | "running" | "idle" | "inactive";
 
@@ -580,7 +584,7 @@ export class QueuedAgentBackend implements CancellableAgentBackend {
     const budget = job.request.budget;
     const runtimeTimer = setTimeout(
       () => stop(new AgentTimeoutError()),
-      Math.min(this.limits.timeoutMs, budget?.wallTimeMs ?? Infinity),
+      Math.min(this.limits.timeoutMs, budget?.wallTimeMs ?? Number.POSITIVE_INFINITY),
     );
 
     try {

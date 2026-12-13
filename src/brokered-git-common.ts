@@ -1,8 +1,8 @@
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { type BrokeredCommandExecutor, git } from "./brokered-runner.ts";
 import type { GitSlackIdentityResolver } from "./git-slack-identities.ts";
 import { isPathInWorkspace, isSensitiveWorkspacePath } from "./workspace-policy.ts";
-import { type BrokeredCommandExecutor, git } from "./brokered-runner.ts";
 
 export const MAX_ANALYSIS_FILES = 20_000;
 export const MAX_HISTORY_COMMITS = 2_000;

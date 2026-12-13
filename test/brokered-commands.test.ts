@@ -13,7 +13,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GitSlackIdentityResolver } from "../src/git-slack-identities.ts";
 import {
   type BrokeredCommandExecutor,
   type BrokeredCommandSpec,
@@ -22,6 +21,8 @@ import {
   runRepoFun,
   runSystemInfo,
 } from "../src/brokered-commands.ts";
+import { GIT } from "../src/brokered-runner.ts";
+import { GitSlackIdentityResolver } from "../src/git-slack-identities.ts";
 
 const temporaryDirectories: string[] = [];
 const cleanupPids = new Set<number>();
@@ -457,7 +458,7 @@ describe("Git inspection broker", () => {
     await runGitInspection({ action: "log", limit: 3 }, workspace, undefined, execute);
 
     expect(calls).toHaveLength(2);
-    expect(calls.every((call) => call.executable === "/usr/bin/git")).toBe(true);
+    expect(calls.every((call) => call.executable === GIT)).toBe(true);
     expect(calls.every((call) => call.sandbox?.kind === "git-read-only")).toBe(true);
     expect(calls[1]?.arguments).toContain("--no-pager");
     expect(calls[1]?.arguments).toContain("core.pager=cat");

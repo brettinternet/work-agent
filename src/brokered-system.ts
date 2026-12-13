@@ -7,9 +7,9 @@ import {
   loadavg,
   platform as operatingSystem,
   release,
+  uptime as systemUptime,
   tmpdir,
   totalmem,
-  uptime as systemUptime,
 } from "node:os";
 import { join } from "node:path";
 import {
@@ -440,7 +440,8 @@ export async function runSystemInfo(
         execute,
       );
       const status = jsonObject(output, input.action);
-      const started = typeof status.started_at === "string" ? Date.parse(status.started_at) : NaN;
+      const started =
+        typeof status.started_at === "string" ? Date.parse(status.started_at) : Number.NaN;
       const uptime = Number.isFinite(started)
         ? `${Math.max(0, Math.floor((Date.now() - started) / 1000))} seconds`
         : "unknown";

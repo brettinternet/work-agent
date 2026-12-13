@@ -1,5 +1,5 @@
-import { Type } from "typebox";
 import type { InlineExtension } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 import type { ThreadHistoryOptions, ThreadHistoryPage } from "./agent.ts";
 
 export const THREAD_HISTORY_TOOL = "slack_thread_history";
