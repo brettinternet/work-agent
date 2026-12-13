@@ -3,6 +3,7 @@ import { chmod, lstat, mkdir, readdir, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { credentialsForOwnedStore } from "../credentials.ts";
+import { assertValidSqliteHeaderIfNonEmpty, migrateAppDatabase } from "./app-db.ts";
 import { openBunSqliteDatabase } from "./bun-sqlite.ts";
 
 async function assertPrivateTree(dir: string): Promise<void> {
@@ -80,11 +81,18 @@ export async function openStore(directory: string): Promise<OwnedStore> {
       }
       const storage = await SqliteStorage.open(database);
       const appPath = join(path, "app.sqlite");
+      assertValidSqliteHeaderIfNonEmpty(appPath);
       const appDb = new Database(appPath, { create: true });
-      await chmod(appPath, 0o600);
-      appDb.exec(
-        "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL",
-      );
+      try {
+        await chmod(appPath, 0o600);
+        appDb.exec(
+          "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL",
+        );
+        migrateAppDatabase(appDb);
+      } catch (error) {
+        appDb.close();
+        throw error;
+      }
       const auth = credentialsForOwnedStore(path);
       let released = false;
       return {

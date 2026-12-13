@@ -43,6 +43,7 @@ import { GITHUB_PR_TOOL, type GitHubPrReader, githubPrTool } from "./github-pr-t
 import { type McpContextProvider, mcpContextTools } from "./mcp-context.ts";
 import { buildAgentModels, type ModelSelection, resolveModelSelection } from "./models.ts";
 import { SCHEDULE_TOOL, slackScheduleTool } from "./schedule-tool.ts";
+import { migrateAppDatabase } from "./storage/app-db.ts";
 import { type OwnedStore, openStore } from "./storage/store.ts";
 import { slackThreadHistoryTool, THREAD_HISTORY_TOOL } from "./thread-history-tool.ts";
 import {
@@ -194,16 +195,6 @@ interface ConversationRow {
   last_active_at: number;
 }
 
-function initConversationTable(db: Database): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS slack_conversations (
-      conversation_key TEXT PRIMARY KEY,
-      durable_id INTEGER NOT NULL,
-      last_active_at INTEGER NOT NULL
-    )
-  `);
-}
-
 export class DurableAgentBackend implements AgentBackend {
   private readonly activeTurns = new Map<ConversationId, ActiveTurnState>();
   private readonly activeKeys = new Set<string>();
@@ -243,7 +234,7 @@ export class DurableAgentBackend implements AgentBackend {
     this.threadHistoryExtension = threadHistoryExtension;
     this.catalog = catalog;
     this.coreTools = coreTools;
-    initConversationTable(this.appDb);
+    migrateAppDatabase(this.appDb);
   }
 
   /**
@@ -518,6 +509,11 @@ export class DurableAgentBackend implements AgentBackend {
   /** Exposed for tests to inspect the owned store when opened via `DurableAgentBackend.open`. */
   get ownedStore(): OwnedStore | undefined {
     return this.store;
+  }
+
+  /** Exposed so the application runtime shares the same `app.sqlite` handle for operational stores. */
+  get appDatabase(): Database {
+    return this.appDb;
   }
 
   async hasConversation(conversationKey: string): Promise<boolean> {

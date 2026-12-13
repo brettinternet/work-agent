@@ -1,10 +1,10 @@
+import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
 import type { DirectMessage } from "./agent.ts";
 import { MAX_DIRECT_MESSAGE_CHARACTERS } from "./direct-message-tool.ts";
-import { JsonStateStore } from "./json-file.ts";
 import { LOCAL_OPERATOR_ID } from "./local-protocol.ts";
 import { type LogWriter, writeStructuredLog } from "./log.ts";
+import { migrateAppDatabase } from "./storage/app-db.ts";
 
 export const TERMINAL_SCHEDULE_RETENTION_MS = 7 * 86_400_000;
 export const MAX_RETAINED_TERMINAL_SCHEDULES = 200;
@@ -143,73 +143,59 @@ export function nextOccurrence(recurrence: Recurrence, after: number, skipDateAt
   throw new Error("No occurrence found in the next eight days");
 }
 
-const isoDateString = z.string().refine((value) => Number.isFinite(Date.parse(value)));
-
-const storedRecurrenceSchema = z
-  .object({
-    time: z.string(),
-    timezone: z.string(),
-    weekdays: z.array(z.number()).optional(),
-  })
-  .refine((value) => {
-    try {
-      validateRecurrence(value);
-      return true;
-    } catch {
-      return false;
-    }
-  });
-
-const storedScheduleSchema = z.object({
-  id: z.string().min(1),
-  creatorId: z.string().min(1),
-  authorId: z.string().min(1),
-  userId: z.string().regex(/^[UW][A-Z0-9]{2,}$/),
-  text: z.string().min(1).max(MAX_DIRECT_MESSAGE_CHARACTERS),
-  nextAt: isoDateString,
-  recurrence: storedRecurrenceSchema.optional(),
-  status: z.enum(["active", "completed", "failed"]),
-  finishedAt: isoDateString.optional(),
-  lastError: z.string().optional(),
-});
-
-const storedScheduleStoreSchema = z.object({
-  version: z.literal(1),
-  schedules: z.array(storedScheduleSchema),
-});
+interface ScheduleRow {
+  id: string;
+  creator_id: string;
+  author_id: string;
+  user_id: string;
+  text: string;
+  next_at: string;
+  recurrence_json: string | null;
+  status: "active" | "completed" | "failed";
+  finished_at: string | null;
+  last_error: string | null;
+}
 
 export class ScheduleService {
   private readonly items = new Map<string, Schedule>();
-  private readonly store: JsonStateStore<{ version: 1; schedules: Schedule[] }>;
   private timer?: ReturnType<typeof setTimeout>;
   private running?: Promise<void>;
   private retryNotBefore = 0;
   private stopped = true;
   constructor(
-    path: string,
+    private readonly db: Database,
     private readonly send: (message: DirectMessage, creatorId?: string) => Promise<unknown>,
     private readonly now: () => number = Date.now,
     private readonly canRun: (creatorId: string) => boolean = () => true,
     private readonly log: LogWriter = writeStructuredLog,
   ) {
-    this.store = new JsonStateStore<{ version: 1; schedules: Schedule[] }>({
-      path,
-      onCorrupt: "quarantine",
-      component: "schedules",
-      errorType: "CorruptScheduleStore",
-      corruptMessage: "Schedule store unreadable; moved aside",
-      log: this.log,
-      parse: (raw) => {
-        const parsed = storedScheduleStoreSchema.safeParse(raw);
-        if (!parsed.success) throw new Error("Invalid schedule store");
-        return parsed.data;
-      },
-    });
-    const stored = this.store.load();
-    if (stored) {
-      for (const item of stored.schedules) this.items.set(item.id, item);
-      for (const id of this.prunedItems().prunedIds) this.items.delete(id);
+    migrateAppDatabase(this.db, this.now);
+    const rows = this.db
+      .prepare(
+        `SELECT id, creator_id, author_id, user_id, text, next_at,
+                recurrence_json, status, finished_at, last_error
+         FROM schedules`,
+      )
+      .all() as ScheduleRow[];
+    for (const row of rows) {
+      const recurrence = row.recurrence_json
+        ? (JSON.parse(row.recurrence_json) as Recurrence)
+        : undefined;
+      const item: Schedule = {
+        id: row.id,
+        creatorId: row.creator_id,
+        authorId: row.author_id,
+        userId: row.user_id,
+        text: row.text,
+        nextAt: row.next_at,
+        ...(recurrence ? { recurrence } : {}),
+        status: row.status,
+        ...(row.finished_at !== null ? { finishedAt: row.finished_at } : {}),
+        ...(row.last_error !== null ? { lastError: row.last_error } : {}),
+      };
+      this.items.set(item.id, item);
     }
+    for (const id of this.prunedItems().prunedIds) this.items.delete(id);
   }
 
   start(): void {
@@ -359,7 +345,37 @@ export class ScheduleService {
 
   private save(): void {
     const { kept, prunedIds } = this.prunedItems();
-    this.store.save({ version: 1, schedules: kept });
+    const clear = this.db.prepare("DELETE FROM schedules");
+    const insert = this.db.prepare(
+      `INSERT INTO schedules (
+        id, creator_id, author_id, user_id, text, next_at,
+        recurrence_json, status, finished_at, last_error
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      clear.run();
+      for (const item of kept) {
+        insert.run(
+          item.id,
+          item.creatorId,
+          item.authorId,
+          item.userId,
+          item.text,
+          item.nextAt,
+          item.recurrence ? JSON.stringify(item.recurrence) : null,
+          item.status,
+          item.finishedAt ?? null,
+          item.lastError ?? null,
+        );
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {}
+      throw error;
+    }
     for (const id of prunedIds) this.items.delete(id);
     this.retryNotBefore = 0;
   }

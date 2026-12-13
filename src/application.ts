@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { AbuseGate } from "./abuse-gate.ts";
@@ -38,6 +39,8 @@ import {
   type SlackDirectoryUser,
   SlackUserDirectory,
 } from "./slack-user-directory.ts";
+import { migrateAppDatabase, openAppDatabase } from "./storage/app-db.ts";
+import { migrateLegacyJsonStores } from "./storage/legacy-migration.ts";
 
 interface SlackLifecycle extends Partial<ConversationInspector> {
   start(): Promise<void>;
@@ -62,10 +65,12 @@ interface HealthServer {
 interface RuntimeBackend extends CancellableAgentBackend {
   snapshot(): QueueSnapshot;
   close?(): Promise<void>;
+  readonly appDatabase?: Database;
 }
 
 interface ApplicationDependencies {
   log?: LogWriter;
+  appDb?: Database;
   loadUsers?: () => Promise<SlackDirectoryUser[]>;
   piReady?: (workspace: string) => Promise<string>;
   githubReady?: () => Promise<string>;
@@ -152,8 +157,11 @@ async function defaultBackend(
       repos: config.github.repos,
     },
   });
-  const queued = new QueuedAgentBackend(durable, config.queueLimits) as RuntimeBackend;
+  const queued = new QueuedAgentBackend(durable, config.queueLimits) as RuntimeBackend & {
+    appDatabase?: Database;
+  };
   queued.close = () => durable.close();
+  queued.appDatabase = durable.appDatabase;
   return queued;
 }
 
@@ -268,14 +276,6 @@ export async function startApplication(
     throw error;
   }
 
-  const statePaths = resolveServiceStatePaths(config.socketPath);
-  const abuse = new AbuseGate({
-    operatorUserIds: config.operatorUserIds,
-    budgets: config.turnBudgets,
-    rollingBudgets: config.rollingBudgets,
-    statePath: statePaths.abuseStatePath,
-    log,
-  });
   const health = new HealthState();
   const userDirectory = new SlackUserDirectory({
     loadUsers: dependencies.loadUsers ?? (() => loadSlackUsers(config.slackBotToken)),
@@ -283,10 +283,45 @@ export async function startApplication(
   const backend = await (dependencies.createBackend ?? defaultBackend)(config, mcpProvider, {
     userDirectory,
   });
+  const ownsAppDb = !dependencies.appDb && !backend.appDatabase;
+  let appDb: Database | undefined;
+  const closeOwnedAppDb = () => {
+    if (!ownsAppDb || !appDb) return;
+    try {
+      appDb.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } catch {}
+    try {
+      appDb.close();
+    } catch {}
+  };
+
+  let abuse: AbuseGate;
+  try {
+    appDb =
+      dependencies.appDb ??
+      backend.appDatabase ??
+      openAppDatabase(join(config.durableStateDir, "app.sqlite"));
+    migrateAppDatabase(appDb);
+    const legacyPaths = resolveServiceStatePaths(config.socketPath, dependencies.environment);
+    migrateLegacyJsonStores(appDb, legacyPaths, { log });
+    abuse = new AbuseGate({
+      operatorUserIds: config.operatorUserIds,
+      budgets: config.turnBudgets,
+      rollingBudgets: config.rollingBudgets,
+      db: appDb,
+      log,
+    });
+  } catch (error) {
+    closeOwnedAppDb();
+    await backend.close?.().catch(() => {});
+    await mcpProvider?.close().catch(() => {});
+    throw error;
+  }
+
   const agent = new ConversationCoordinator(backend);
   let slack: SlackLifecycle;
   const schedules = new ScheduleService(
-    statePaths.schedulesPath,
+    appDb,
     (message, creatorId) => {
       if (!slack.sendDirectMessage) throw new Error("Direct messages are unavailable");
       return slack.sendDirectMessage(message, creatorId);
@@ -301,7 +336,7 @@ export async function startApplication(
   const automations =
     linearConfigured || config.github
       ? new AutomationService(
-          statePaths.automationsPath,
+          appDb,
           {
             ...(linearConfigured ? { "linear-issue": linearIssueSource(mcpProvider!) } : {}),
             ...(config.github
@@ -384,9 +419,8 @@ export async function startApplication(
         agent,
         health,
         operatorLog: log,
-        denialStatePath: statePaths.denialStatePath,
-        threadReplyStatePath: statePaths.threadReplyStatePath,
-        catchUp: { statePath: statePaths.catchUpStatePath },
+        appDb,
+        catchUp: { db: appDb },
       }))
   )({ config, agent, health, schedules, automations, escalateToOperator, abuse, userDirectory });
   const lookup = async (query: string): Promise<PersonMatch[]> =>
@@ -452,6 +486,7 @@ export async function startApplication(
         }
       }
     }
+    closeOwnedAppDb();
     if (mcpProvider) {
       try {
         await mcpProvider.close();
@@ -479,6 +514,7 @@ export async function startApplication(
     });
   } catch {
     agent.dispose();
+    closeOwnedAppDb();
     await mcpProvider?.close().catch(() => {});
     throw new Error(
       `Health port ${config.healthPort} is unavailable; stop its listener or change WORK_AGENT_HEALTH_PORT`,

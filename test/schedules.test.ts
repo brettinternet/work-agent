@@ -1,5 +1,6 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StructuredLog } from "../src/log.ts";
@@ -9,18 +10,21 @@ import {
   ScheduleService,
   TERMINAL_SCHEDULE_RETENTION_MS,
 } from "../src/schedules.ts";
+import { openAppDatabase } from "../src/storage/app-db.ts";
 
-const path = () => join(mkdtempSync(join(tmpdir(), "work-agent-schedules-")), "schedules.json");
+const dbPath = () => join(mkdtempSync(join(tmpdir(), "work-agent-schedules-")), "app.sqlite");
+const memDb = () => new Database(":memory:");
 const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 describe("scheduled DMs", () => {
   test("persists creator ownership and lets operator manage all schedules", () => {
-    const filename = path();
-    const service = new ScheduleService(filename, async () => {});
+    const filename = dbPath();
+    const db = openAppDatabase(filename);
+    const service = new ScheduleService(db, async () => {});
     const at = new Date(Date.now() + 86_400_000).toISOString();
     const created = service.create({ userId: "U0BOB", text: "hello", at }, "U0ALICE");
     expect(statSync(filename).mode & 0o777).toBe(0o600);
-    const restored = new ScheduleService(filename, async () => {});
+    const restored = new ScheduleService(db, async () => {});
     expect(restored.list("U0BOB")).toEqual([]);
     expect(() => restored.cancel(created.id, "U0BOB")).toThrow("not found");
     expect(restored.list("local-operator", true)).toHaveLength(1);
@@ -33,15 +37,16 @@ describe("scheduled DMs", () => {
     expect(updated.creatorId).toBe("U0ALICE");
     expect(updated.authorId).toBe("local-operator");
     restored.cancel(created.id, "U0ALICE");
-    expect(new ScheduleService(filename, async () => {}).list("local-operator", true)).toEqual([]);
+    expect(new ScheduleService(db, async () => {}).list("local-operator", true)).toEqual([]);
+    db.close();
   });
 
   test("attributes administrator edits to the editor without changing ownership", async () => {
-    const filename = path();
+    const db = memDb();
     let now = Date.parse("2026-01-01T08:00:00Z");
     const senders: Array<string | undefined> = [];
     const service = new ScheduleService(
-      filename,
+      db,
       async (_message, authorId) => {
         senders.push(authorId);
       },
@@ -143,58 +148,71 @@ describe("scheduled DMs", () => {
   });
 
   test("prunes expired and excess completed or failed schedules while keeping active ones", () => {
-    const filename = path();
+    const db = openAppDatabase(dbPath());
     const base = Date.parse("2026-06-01T12:00:00Z");
     const oldTime = new Date(base - TERMINAL_SCHEDULE_RETENTION_MS - 60_000).toISOString();
-    const schedules = [
-      {
-        id: "active-1",
-        creatorId: "U0ALICE",
-        authorId: "U0ALICE",
-        userId: "U0BOB",
-        text: "still active",
-        nextAt: new Date(base + 3_600_000).toISOString(),
-        status: "active",
-      },
-      {
-        id: "old-completed",
-        creatorId: "U0ALICE",
-        authorId: "U0ALICE",
-        userId: "U0BOB",
-        text: "old done",
-        nextAt: oldTime,
-        status: "completed",
-      },
-      {
-        id: "old-failed",
-        creatorId: "U0ALICE",
-        authorId: "U0ALICE",
-        userId: "U0BOB",
-        text: "old failed",
-        nextAt: oldTime,
-        finishedAt: oldTime,
-        status: "failed",
-      },
-    ];
+    const insert = db.prepare(
+      `INSERT INTO schedules (
+        id, creator_id, author_id, user_id, text, next_at,
+        recurrence_json, status, finished_at, last_error
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    insert.run(
+      "active-1",
+      "U0ALICE",
+      "U0ALICE",
+      "U0BOB",
+      "still active",
+      new Date(base + 3_600_000).toISOString(),
+      null,
+      "active",
+      null,
+      null,
+    );
+    insert.run(
+      "old-completed",
+      "U0ALICE",
+      "U0ALICE",
+      "U0BOB",
+      "old done",
+      oldTime,
+      null,
+      "completed",
+      null,
+      null,
+    );
+    insert.run(
+      "old-failed",
+      "U0ALICE",
+      "U0ALICE",
+      "U0BOB",
+      "old failed",
+      oldTime,
+      null,
+      "failed",
+      oldTime,
+      null,
+    );
     for (let i = 0; i < MAX_RETAINED_TERMINAL_SCHEDULES + 10; i++) {
       const finishedAt = new Date(
         base - (MAX_RETAINED_TERMINAL_SCHEDULES + 10 - i) * 1000,
       ).toISOString();
-      schedules.push({
-        id: `recent-${i}`,
-        creatorId: "U0ALICE",
-        authorId: "U0ALICE",
-        userId: "U0BOB",
-        text: `done ${i}`,
-        nextAt: finishedAt,
+      insert.run(
+        `recent-${i}`,
+        "U0ALICE",
+        "U0ALICE",
+        "U0BOB",
+        `done ${i}`,
         finishedAt,
-        status: i % 2 === 0 ? "completed" : "failed",
-      });
+        null,
+        i % 2 === 0 ? "completed" : "failed",
+        finishedAt,
+        null,
+      );
     }
-    writeFileSync(filename, JSON.stringify({ version: 1, schedules }), { mode: 0o600 });
 
     const service = new ScheduleService(
-      filename,
+      db,
       async () => {},
       () => base,
     );
@@ -203,7 +221,7 @@ describe("scheduled DMs", () => {
       { userId: "U0BOB", text: "new active", at: new Date(base + 7_200_000).toISOString() },
       "U0ALICE",
     );
-    const persisted = JSON.parse(readFileSync(filename, "utf8")).schedules as Array<{
+    const persisted = db.prepare("SELECT id, status FROM schedules").all() as Array<{
       id: string;
       status: string;
     }>;
@@ -216,16 +234,21 @@ describe("scheduled DMs", () => {
     expect(persisted.filter((item) => item.status !== "active")).toHaveLength(
       MAX_RETAINED_TERMINAL_SCHEDULES,
     );
+    db.close();
   });
 
   test("claims due slots before send, handles failures and restart without replay", async () => {
-    const filename = path();
+    const db = openAppDatabase(dbPath());
     let now = Date.parse("2026-01-01T08:00:00Z");
     const sent: unknown[] = [];
     const service = new ScheduleService(
-      filename,
+      db,
       async (message, creator) => {
-        sent.push({ message, creator, disk: JSON.parse(readFileSync(filename, "utf8")) });
+        sent.push({
+          message,
+          creator,
+          disk: db.prepare("SELECT text, status FROM schedules").all(),
+        });
         if (message.text === "fail") throw new Error("offline");
       },
       () => now,
@@ -241,7 +264,7 @@ describe("scheduled DMs", () => {
     await tick();
     await service.stop();
     expect(sent).toHaveLength(3);
-    expect((sent[0] as any).disk.schedules.find((item: any) => item.text === "hello").status).toBe(
+    expect((sent[0] as any).disk.find((item: any) => item.text === "hello").status).toBe(
       "completed",
     );
     expect(
@@ -251,7 +274,7 @@ describe("scheduled DMs", () => {
         .sort(),
     ).toEqual(["active", "completed", "failed"]);
     const restarted = new ScheduleService(
-      filename,
+      db,
       async () => {
         throw new Error("duplicate");
       },
@@ -263,13 +286,14 @@ describe("scheduled DMs", () => {
     expect(restarted.list("U0ALICE").find((item) => item.text === "daily")?.nextAt).toBe(
       "2026-01-02T09:00:00.000Z",
     );
+    db.close();
   });
 
   test("sends overdue one-offs after restart and coalesces missed recurring slots", async () => {
-    const filename = path();
+    const db = openAppDatabase(dbPath());
     let now = Date.parse("2026-01-01T08:00:00Z");
     const initial = new ScheduleService(
-      filename,
+      db,
       async () => {},
       () => now,
     );
@@ -281,7 +305,7 @@ describe("scheduled DMs", () => {
     now = Date.parse("2026-01-05T12:00:00Z");
     const sent: string[] = [];
     const restarted = new ScheduleService(
-      filename,
+      db,
       async (message) => {
         sent.push(message.text);
       },
@@ -294,14 +318,15 @@ describe("scheduled DMs", () => {
     expect(restarted.list("U0ALICE").find((item) => item.text === "daily")?.nextAt).toBe(
       "2026-01-06T09:00:00.000Z",
     );
+    db.close();
   });
 
   test("does not claim a due slot when persistence fails", async () => {
-    const filename = path();
+    const db = openAppDatabase(dbPath());
     let now = Date.parse("2026-01-01T08:00:00Z");
     const sent: string[] = [];
     const service = new ScheduleService(
-      filename,
+      db,
       async (message) => {
         sent.push(message.text);
       },
@@ -318,7 +343,7 @@ describe("scheduled DMs", () => {
     expect(service.list("U0ALICE")[0]!.status).toBe("active");
     await service.stop();
     const restarted = new ScheduleService(
-      filename,
+      db,
       async (message) => {
         sent.push(message.text);
       },
@@ -328,13 +353,14 @@ describe("scheduled DMs", () => {
     await tick();
     await restarted.stop();
     expect(sent).toEqual(["once"]);
+    db.close();
   });
 
   test("keeps today's recurring slot after a late delivery before its scheduled time", async () => {
-    const filename = path();
+    const db = openAppDatabase(dbPath());
     let now = Date.parse("2026-01-01T08:00:00Z");
     new ScheduleService(
-      filename,
+      db,
       async () => {},
       () => now,
     ).create(
@@ -344,7 +370,7 @@ describe("scheduled DMs", () => {
     now = Date.parse("2026-01-02T08:00:00Z");
     const sent: string[] = [];
     const restarted = new ScheduleService(
-      filename,
+      db,
       async (message) => {
         sent.push(message.text);
       },
@@ -355,10 +381,11 @@ describe("scheduled DMs", () => {
     await restarted.stop();
     expect(sent).toEqual(["daily"]);
     expect(restarted.list("U0ALICE")[0]!.nextAt).toBe("2026-01-02T09:00:00.000Z");
+    db.close();
   });
 
   test("rejects ambiguous, invalid, or past schedules", () => {
-    const service = new ScheduleService(path(), async () => {});
+    const service = new ScheduleService(memDb(), async () => {});
     expect(() =>
       service.create({ userId: "C123", text: "hi", at: "2027-01-01T00:00:00Z" }, "U0A"),
     ).toThrow("Recipient");
@@ -374,12 +401,12 @@ describe("scheduled DMs", () => {
   });
 
   test("skips or fails disallowed user schedules while local-operator schedules still fire", async () => {
-    const filename = path();
+    const db = memDb();
     let now = Date.parse("2026-01-01T08:00:00Z");
     const allowed = new Set(["U0ALICE"]);
     const sent: string[] = [];
     const service = new ScheduleService(
-      filename,
+      db,
       async (message) => {
         sent.push(message.text);
       },
@@ -418,12 +445,12 @@ describe("scheduled DMs", () => {
   });
 
   test("emits structured operator_error logs on delivery failure without leaking message text", async () => {
-    const filename = path();
+    const db = memDb();
     let now = Date.parse("2026-01-01T08:00:00Z");
     const logs: StructuredLog[] = [];
     const secretText = "top-secret-schedule-payload";
     const service = new ScheduleService(
-      filename,
+      db,
       async () => {
         throw new TypeError(`Slack failed for ${secretText}`);
       },

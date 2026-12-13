@@ -1,5 +1,6 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { slackAutomationTool } from "../src/automation-tool.ts";
@@ -23,7 +24,6 @@ const issueInput = {
   source: { kind: "github-issue", id: "work-org/project#17" },
   condition: { field: "state", equals: "closed" },
 };
-const file = () => join(mkdtempSync(join(tmpdir(), "github-watches-")), "automations.json");
 const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 function fixture() {
@@ -259,19 +259,18 @@ describe("GitHub watches", () => {
   });
   test("closed-but-unmerged PR never matches; merged PR and closed issue DM once across restart", async () => {
     const f = fixture();
-    const filename = file();
+    const db = new Database(":memory:");
     let now = Date.parse("2026-01-01T08:00:00Z");
     const sent: string[] = [];
     const build = () =>
       new AutomationService(
-        filename,
+        db,
         githubSources(f.lookup, ["work-org/project"]),
         async (_recipient, text) => {
-          expect(
-            JSON.parse(readFileSync(filename, "utf8")).automations.filter(
-              (a: { status: string }) => a.status === "completed",
-            ).length,
-          ).toBeGreaterThan(0);
+          const completed = db
+            .prepare("SELECT id FROM automations WHERE status = 'completed'")
+            .all();
+          expect(completed.length).toBeGreaterThan(0);
           sent.push(text);
         },
         () => now,
@@ -305,7 +304,7 @@ describe("GitHub watches", () => {
   test("already met, invalid, unapproved, personal, inaccessible and mismatched targets cannot create", async () => {
     const f = fixture();
     const service = new AutomationService(
-      file(),
+      new Database(":memory:"),
       githubSources(f.lookup, ["work-org/project"]),
       async () => {},
     );
@@ -335,7 +334,7 @@ describe("GitHub watches", () => {
       service.create({ ...issueInput, condition: { field: "state", equals: "open" } }, "U0ALICE"),
     ).rejects.toThrow("Unsupported condition");
     const unavailable = new AutomationService(
-      file(),
+      new Database(":memory:"),
       githubSources(
         {
           get: async () => {
@@ -348,7 +347,7 @@ describe("GitHub watches", () => {
     );
     await expect(unavailable.create(prInput, "U0ALICE")).rejects.toThrow("not found");
     const personal = new AutomationService(
-      file(),
+      new Database(":memory:"),
       githubSources(
         {
           get: async () => ({ ...f.pr(), base: { repo: { ...repo, owner: { type: "User" } } } }),
@@ -359,7 +358,7 @@ describe("GitHub watches", () => {
     );
     await expect(personal.create(prInput, "U0ALICE")).rejects.toThrow("organization repository");
     const renamed = new AutomationService(
-      file(),
+      new Database(":memory:"),
       githubSources(
         {
           get: async () => ({
@@ -377,7 +376,7 @@ describe("GitHub watches", () => {
       "Invalid GitHub target response",
     );
     const prAsIssue = new AutomationService(
-      file(),
+      new Database(":memory:"),
       githubSources(
         {
           get: async (endpoint) =>
@@ -410,10 +409,10 @@ describe("GitHub watches", () => {
             })
           : f.lookup.get(endpoint),
     };
-    const filename = file();
+    const db = new Database(":memory:");
     const build = (sources = githubSources(lookup, ["work-org/project"])) =>
       new AutomationService(
-        filename,
+        db,
         sources,
         async () => {
           sent++;
@@ -464,7 +463,7 @@ describe("GitHub watches", () => {
       return { stdout: `HTTP/2.0 200 OK\r\n\r\n${body}` };
     });
     const service = new AutomationService(
-      file(),
+      new Database(":memory:"),
       githubSources(githubJsonLookup(client), ["work-org/project"]),
       async () => {},
       () => now,

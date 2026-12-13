@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import {
 import { PI_RESOURCE_POLICY_DESCRIPTION } from "../src/durable-backend.ts";
 import { HealthState, type ReadinessStatus, startHealthServer } from "../src/health.ts";
 import { LOCAL_PROTOCOL_VERSION } from "../src/local-protocol.ts";
+import { openAppDatabase } from "../src/storage/app-db.ts";
 
 const workspace = join(process.cwd(), "test");
 const valid = {
@@ -492,5 +493,66 @@ describe("runDoctor", () => {
         message: expect.stringContaining("gh authenticated"),
       }),
     );
+  });
+
+  test("validates app.sqlite integrity, schema version, required tables, and permissions", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "work-agent-doctor-app-db-"));
+    try {
+      const env = { ...valid, WORK_AGENT_SESSION_DIR: dir };
+      const checks = dependencies();
+
+      // 1. Healthy initialized app.sqlite
+      const db = openAppDatabase(join(dir, "app.sqlite"));
+      db.close();
+      const healthy = await runDoctor(env, checks);
+      expect(healthy.ok).toBe(true);
+      expect(healthy.diagnostics).toContainEqual(
+        expect.objectContaining({
+          status: "pass",
+          check: "App database",
+          message: "app.sqlite is healthy (schema v1)",
+        }),
+      );
+
+      // 2. Unsupported future schema version fails closed
+      const future = openAppDatabase(join(dir, "app.sqlite"));
+      future.exec("PRAGMA user_version = 99");
+      future.close();
+      const futureResult = await runDoctor(env, checks);
+      expect(futureResult.ok).toBe(false);
+      expect(futureResult.diagnostics).toContainEqual(
+        expect.objectContaining({
+          status: "fail",
+          check: "App database",
+          message: expect.stringContaining("newer than supported"),
+        }),
+      );
+
+      // 3. Loose file permissions fail closed
+      chmodSync(join(dir, "app.sqlite"), 0o644);
+      const permResult = await runDoctor(env, checks);
+      expect(permResult.ok).toBe(false);
+      expect(permResult.diagnostics).toContainEqual(
+        expect.objectContaining({
+          status: "fail",
+          check: "App database",
+          message: expect.stringContaining("owner-only"),
+        }),
+      );
+
+      // 4. Corrupt non-SQLite file fails closed
+      chmodSync(join(dir, "app.sqlite"), 0o600);
+      writeFileSync(join(dir, "app.sqlite"), "not a valid sqlite db");
+      const corruptResult = await runDoctor(env, checks);
+      expect(corruptResult.ok).toBe(false);
+      expect(corruptResult.diagnostics).toContainEqual(
+        expect.objectContaining({
+          status: "fail",
+          check: "App database",
+        }),
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

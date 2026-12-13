@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import type { ConversationSummary } from "./agent.ts";
 import { type LogWriter, writeStructuredLog } from "./log.ts";
 import {
@@ -30,7 +31,7 @@ const INACCESSIBLE_CATCH_UP_ERRORS = new Set([
 ]);
 
 export interface SlackCatchUpConfig {
-  statePath: string;
+  db: Database;
   lookbackMs?: number;
   cooldownMs?: number;
   maxMessages?: number;
@@ -81,7 +82,7 @@ export class SlackCatchUp {
     if (!config) return;
     const now = config.now ?? Date.now;
     try {
-      this.store = new SlackCatchUpStore(config.statePath, now(), this.deps.operatorLog);
+      this.store = new SlackCatchUpStore(config.db, now(), this.deps.operatorLog);
     } catch (error) {
       this.reportError("Unable to initialize Slack catch-up state", error);
       return;

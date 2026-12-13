@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,6 +12,7 @@ import {
 } from "../src/abuse-gate.ts";
 import type { TurnBudget } from "../src/agent.ts";
 import type { StructuredLog } from "../src/log.ts";
+import { openAppDatabase } from "../src/storage/app-db.ts";
 
 const standard: TurnBudget = {
   maxToolCalls: 1,
@@ -22,7 +24,7 @@ const elevated: TurnBudget = { ...standard, maxToolCalls: 2 };
 
 function gate(
   options: {
-    statePath?: string;
+    db?: Database;
     now?: () => number;
     logs?: StructuredLog[];
     budgets?: { standard: TurnBudget; elevated: TurnBudget };
@@ -33,7 +35,7 @@ function gate(
     operatorUserIds: new Set(["UOPERATOR"]),
     budgets: options.budgets ?? { standard, elevated },
     ...(options.rollingBudgets ? { rollingBudgets: options.rollingBudgets } : {}),
-    ...(options.statePath ? { statePath: options.statePath } : {}),
+    ...(options.db ? { db: options.db } : {}),
     now: options.now ?? (() => 1_000),
     log: (record) => options.logs?.push(record),
   });
@@ -199,21 +201,36 @@ describe("AbuseGate", () => {
 
   test("persists operator blocks and fails closed on unreadable state", () => {
     const directory = mkdtempSync(join(tmpdir(), "work-agent-abuse-"));
-    const statePath = join(directory, "abuse-state.json");
+    const dbPath = join(directory, "app.sqlite");
     try {
-      gate({ statePath }).block("UUSER");
-      const restarted = gate({ statePath });
-      expect(ask(restarted, "hello there my friend")).toEqual({
-        allowed: false,
-        reason: "blocked",
-        notify: true,
-      });
-      expect(ask(restarted, "!cancel", { command: "cancel" })).toMatchObject({ allowed: true });
-      expect(restarted.unblock("UUSER")).toBe(true);
-      expect(ask(gate({ statePath }), "hello there my friend")).toMatchObject({ allowed: true });
+      const db1 = openAppDatabase(dbPath);
+      try {
+        gate({ db: db1 }).block("UUSER");
+      } finally {
+        db1.close();
+      }
+      const db2 = openAppDatabase(dbPath);
+      try {
+        const restarted = gate({ db: db2 });
+        expect(ask(restarted, "hello there my friend")).toEqual({
+          allowed: false,
+          reason: "blocked",
+          notify: true,
+        });
+        expect(ask(restarted, "!cancel", { command: "cancel" })).toMatchObject({ allowed: true });
+        expect(restarted.unblock("UUSER")).toBe(true);
+      } finally {
+        db2.close();
+      }
+      const db3 = openAppDatabase(dbPath);
+      try {
+        expect(ask(gate({ db: db3 }), "hello there my friend")).toMatchObject({ allowed: true });
+      } finally {
+        db3.close();
+      }
 
-      writeFileSync(statePath, "{not json");
-      expect(() => gate({ statePath })).toThrow("Abuse state is unreadable");
+      writeFileSync(dbPath, "not a sqlite database");
+      expect(() => openAppDatabase(dbPath)).toThrow();
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

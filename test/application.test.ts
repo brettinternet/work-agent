@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -595,6 +595,7 @@ describe("application startup", () => {
         {
           ...config(),
           socketPath,
+          durableStateDir: join(dir, "durable"),
           allowedUserIds: new Set(["U_TEST", "U_BLOCKED"]),
         },
         {
@@ -624,6 +625,10 @@ describe("application startup", () => {
       await application.stop();
 
       expect(abuse?.isBlocked("U_BLOCKED")).toBe(true);
+      expect(existsSync(join(dir, "schedules.json.migrated"))).toBe(true);
+      expect(existsSync(join(dir, "abuse-state.json.migrated"))).toBe(true);
+      expect(existsSync(join(dir, "schedules.json"))).toBe(false);
+      expect(existsSync(join(dir, "abuse-state.json"))).toBe(false);
       expect(sent).toEqual(["operator msg"]);
       const items = schedules!.list("local-operator", true);
       expect(items.find((item) => item.id === "removed")?.status).toBe("failed");

@@ -129,7 +129,7 @@ work-agent automation cancel <id>
 | Linear | `completed` status type, or a named status              | MCP `get_issue`                 |
 | GitHub | PR merged (closed-unmerged doesn't count), issue closed | `WORK_AGENT_GITHUB_REPOS`, `gh` |
 
-Schedules and watches are stored in owner-only `schedules.json` and `automations.json` beside the socket (on Linux with `XDG_RUNTIME_DIR`: `~/.local/state/work-agent/`). Watches pause for users removed from the allowlist and stay idle if their source is unconfigured.
+Schedules and watches are stored in owner-only `app.sqlite` inside the durable state directory (`WORK_AGENT_SESSION_DIR`, or `durable/` beside the control socket). Watches pause for users removed from the allowlist and stay idle if their source is unconfigured.
 
 ## GitHub
 
@@ -291,7 +291,7 @@ Every admitted turn has a budget for tool calls, research calls (web, MCP, and G
 
 Standard budgets fit normal engineering questions, and elevated ones are bounded too; wall time never exceeds `WORK_AGENT_TIMEOUT_MS`. High-budget means explicitly asking for open-ended or exhaustive research, or large source, search, or tool-call counts. Detailed or in-depth engineering questions aren't high-budget. Whether work is worth a larger budget is decided by operator authorization, not by a model judging how serious the request seems. The exact thresholds and matching rules are deliberately left out of this document.
 
-Operators are exempt from content rules and can't be blocked. Blocks and grants are stored in `abuse-state.json` beside the control socket (on Linux with `XDG_RUNTIME_DIR`: `~/.local/state/work-agent/`), and a corrupt file stops startup rather than silently unblocking anyone. Abuse events are reason-coded (`duplicate`, `spam`, `high_budget`, `cooldown`, `blocked`, `tool_budget`, `research_budget`, `output_budget`) with user and conversation IDs only. They're logged once per dedupe window and kept in memory for `work-agent abuse list`. Prompts and file contents are never recorded.
+Operators are exempt from content rules and can't be blocked. Blocks and grants are stored in `app.sqlite` inside the durable state directory, and an unreadable database stops startup rather than silently unblocking anyone. Abuse events are reason-coded (`duplicate`, `spam`, `high_budget`, `cooldown`, `blocked`, `tool_budget`, `research_budget`, `output_budget`) with user and conversation IDs only. They're logged once per dedupe window and kept in memory for `work-agent abuse list`. Prompts and file contents are never recorded.
 
 ## Operator escalation
 
@@ -380,7 +380,7 @@ WATCHDOG_HEALTHCHECK_UUID=<check-uuid>
 
 ### Backup
 
-Stop the service first. Back up the session directory (`WORK_AGENT_SESSION_DIR`) and the durable state files beside the socket (`schedules.json`, `automations.json`, `abuse-state.json`, `slack-catch-up.json`, `slack-denials.json`, `slack-thread-replies.json`; on Linux with `XDG_RUNTIME_DIR`: `~/.local/state/work-agent/`).
+Stop the service first. Back up the durable state directory (`WORK_AGENT_SESSION_DIR`, which contains `owner.sqlite`, `session.sqlite`, `app.sqlite`, and `auth.json`). Any legacy JSON state files beside the socket are automatically migrated into `app.sqlite` on first boot and preserved as `.migrated` backups.
 
 ```sh
 tar -C "$HOME/Library/Application Support/work-agent" -czf "sessions-$(date +%Y%m%d).tgz" sessions

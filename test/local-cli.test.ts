@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -559,7 +560,7 @@ describe("automation CLI end-to-end", () => {
     const directory = await mkdtemp(join(tmpdir(), "work-agent-auto-cli-"));
     const socketPath = join(directory, "control.sock");
     const automations = new AutomationService(
-      join(directory, "automations.json"),
+      new Database(":memory:"),
       {
         "linear-issue": {
           fields: ["status"],

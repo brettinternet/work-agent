@@ -1,8 +1,8 @@
+import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { z } from "zod";
 import type { TurnBudget, TurnBudgetReason, TurnUsage } from "./agent.ts";
-import { JsonStateStore } from "./json-file.ts";
 import { type LogWriter, writeStructuredLog } from "./log.ts";
+import { migrateAppDatabase } from "./storage/app-db.ts";
 
 /** Bounded reason codes; prompts and file contents are never recorded. */
 export type AbuseReason =
@@ -88,7 +88,7 @@ interface AbuseGateOptions {
     standard: readonly RollingBudget[];
     elevated: readonly RollingBudget[];
   };
-  statePath?: string;
+  db?: Database;
   now?: () => number;
   log?: LogWriter;
 }
@@ -99,29 +99,17 @@ interface UsageSample {
   costUsd: number;
 }
 
-const storedAbuseStateSchema = z.object({
-  version: z.literal(1),
-  blocks: z.array(
-    z.object({
-      userId: z.string(),
-      kind: z.enum(["block", "cooldown"]),
-      createdAt: z.number(),
-      until: z.number().optional(),
-    }),
-  ),
-  grants: z.array(
-    z.object({
-      userId: z.string(),
-      createdAt: z.number(),
-      until: z.number(),
-    }),
-  ),
-});
+interface AbuseBlockRow {
+  user_id: string;
+  kind: string;
+  created_at: number;
+  until: number | null;
+}
 
-interface StoredAbuseState {
-  version: 1;
-  blocks: UserBlock[];
-  grants: ElevatedGrant[];
+interface AbuseGrantRow {
+  user_id: string;
+  created_at: number;
+  until: number;
 }
 
 const DUPLICATE_WINDOW_MS = 10 * 60_000;
@@ -143,7 +131,7 @@ const SLACK_USER_ID = /^[UW][A-Z0-9]{2,}$/;
 export class AbuseGate {
   private readonly now: () => number;
   private readonly log: LogWriter;
-  private readonly store: JsonStateStore<StoredAbuseState> | undefined;
+  private readonly db: Database | undefined;
   private readonly blocks = new Map<string, UserBlock>();
   private readonly grants = new Map<string, ElevatedGrant>();
   private readonly fingerprints = new Map<string, number>();
@@ -156,26 +144,16 @@ export class AbuseGate {
   constructor(private readonly options: AbuseGateOptions) {
     this.now = options.now ?? Date.now;
     this.log = options.log ?? writeStructuredLog;
+    this.db = options.db;
     this.maxRollingWindowMs = Math.max(
       0,
       ...(options.rollingBudgets?.standard ?? []).map((window) => window.windowMs),
       ...(options.rollingBudgets?.elevated ?? []).map((window) => window.windowMs),
     );
-    this.store = options.statePath
-      ? new JsonStateStore<StoredAbuseState>({
-          path: options.statePath,
-          onCorrupt: "throw",
-          onReadError: (path) => new Error(`Abuse state is unreadable; repair or remove ${path}`),
-          parse: (raw) => {
-            const parsed = storedAbuseStateSchema.safeParse(raw);
-            if (!parsed.success) {
-              throw new Error(`Abuse state is invalid; repair or remove ${options.statePath!}`);
-            }
-            return parsed.data;
-          },
-        })
-      : undefined;
-    this.load();
+    if (this.db) {
+      migrateAppDatabase(this.db, this.now);
+      this.load();
+    }
   }
 
   check(request: GateRequest): GateDecision {
@@ -453,24 +431,62 @@ export class AbuseGate {
 
   /** Fails closed: an unreadable block list must not silently unblock users. */
   private load(): void {
-    const stored = this.store?.load();
-    if (!stored) return;
-    for (const block of stored.blocks) {
+    if (!this.db) return;
+    const blockRows = this.db
+      .prepare("SELECT user_id, kind, created_at, until FROM abuse_blocks")
+      .all() as AbuseBlockRow[];
+    for (const row of blockRows) {
+      if (row.kind !== "block" && row.kind !== "cooldown") {
+        throw new Error("Abuse state is invalid");
+      }
+      const block: UserBlock = {
+        userId: row.user_id,
+        kind: row.kind,
+        createdAt: row.created_at,
+        ...(row.until !== null ? { until: row.until } : {}),
+      };
       this.blocks.set(block.userId, block);
     }
-    for (const grant of stored.grants) {
-      this.grants.set(grant.userId, grant);
+
+    const grantRows = this.db
+      .prepare("SELECT user_id, created_at, until FROM abuse_grants")
+      .all() as AbuseGrantRow[];
+    for (const row of grantRows) {
+      this.grants.set(row.user_id, {
+        userId: row.user_id,
+        createdAt: row.created_at,
+        until: row.until,
+      });
     }
   }
 
   private save(): void {
-    if (!this.store) return;
-    const state: StoredAbuseState = {
-      version: 1,
-      blocks: [...this.blocks.values()],
-      grants: [...this.grants.values()],
-    };
-    this.store.save(state);
+    if (!this.db) return;
+    const clearBlocks = this.db.prepare("DELETE FROM abuse_blocks");
+    const insertBlock = this.db.prepare(
+      "INSERT INTO abuse_blocks (user_id, kind, created_at, until) VALUES (?, ?, ?, ?)",
+    );
+    const clearGrants = this.db.prepare("DELETE FROM abuse_grants");
+    const insertGrant = this.db.prepare(
+      "INSERT INTO abuse_grants (user_id, created_at, until) VALUES (?, ?, ?)",
+    );
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      clearBlocks.run();
+      for (const block of this.blocks.values()) {
+        insertBlock.run(block.userId, block.kind, block.createdAt, block.until ?? null);
+      }
+      clearGrants.run();
+      for (const grant of this.grants.values()) {
+        insertGrant.run(grant.userId, grant.createdAt, grant.until);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {}
+      throw error;
+    }
   }
 }
 

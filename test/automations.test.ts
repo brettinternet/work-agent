@@ -1,11 +1,11 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { slackAutomationTool } from "../src/automation-tool.ts";
 import {
-  type Automation,
   AutomationService,
   type AutomationSource,
   COMPLETED_AUTOMATION_RETENTION_MS,
@@ -13,8 +13,10 @@ import {
 } from "../src/automations.ts";
 import { linearIssueSource } from "../src/linear-automation-source.ts";
 import type { McpContextProvider } from "../src/mcp-context.ts";
+import { openAppDatabase } from "../src/storage/app-db.ts";
 
-const file = () => join(mkdtempSync(join(tmpdir(), "work-agent-automations-")), "automations.json");
+const dbPath = () => join(mkdtempSync(join(tmpdir(), "work-agent-automations-")), "app.sqlite");
+const memDb = () => new Database(":memory:");
 const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
 const input = {
   source: { kind: "linear-issue", id: "ENG-123" },
@@ -46,7 +48,8 @@ describe("automations", () => {
   test("baselines, persists, enforces ownership and sends only one transition DM", async () => {
     let now = Date.parse("2026-01-01T08:00:00Z");
     let status = "started";
-    const filename = file();
+    const filename = dbPath();
+    const db = openAppDatabase(filename);
     const sent: unknown[] = [];
     const source: AutomationSource = {
       fields: ["statusType"],
@@ -58,10 +61,15 @@ describe("automations", () => {
     };
     const build = () =>
       new AutomationService(
-        filename,
+        db,
         { "linear-issue": source },
         async (recipient, text, creator) => {
-          sent.push({ recipient, text, creator, disk: JSON.parse(readFileSync(filename, "utf8")) });
+          sent.push({
+            recipient,
+            text,
+            creator,
+            disk: db.prepare("SELECT status FROM automations").all(),
+          });
         },
         () => now,
       );
@@ -81,7 +89,7 @@ describe("automations", () => {
     await tick();
     await restored.stop();
     expect(sent).toHaveLength(1);
-    expect((sent[0] as any).disk.automations[0].status).toBe("completed");
+    expect((sent[0] as any).disk[0].status).toBe("completed");
     expect((sent[0] as any).text).toContain("ENG-123 reached completed");
     expect((sent[0] as any).creator).toBe("U0ALICE");
     const restart = build();
@@ -91,6 +99,7 @@ describe("automations", () => {
     expect(sent).toHaveLength(1);
     restart.cancel(id, "U0ALICE");
     expect(build().list("U0ALICE")).toEqual([]);
+    db.close();
   });
 
   test("does not create a watch for an already met condition or invalid source", async () => {
@@ -99,7 +108,7 @@ describe("automations", () => {
       validId: () => true,
       read: async () => ({ fields: { statusType: "completed" }, url: "" }),
     };
-    const service = new AutomationService(file(), { "linear-issue": source }, async () => {});
+    const service = new AutomationService(memDb(), { "linear-issue": source }, async () => {});
     expect(await service.create(input, "U0ALICE")).toEqual({ alreadyMet: true });
     expect(service.list("U0ALICE")).toEqual([]);
     await expect(
@@ -126,7 +135,7 @@ describe("automations", () => {
     };
     let sent = 0;
     const service = new AutomationService(
-      file(),
+      memDb(),
       { "linear-issue": source },
       async () => {
         sent++;
@@ -154,7 +163,7 @@ describe("automations", () => {
       validId: () => true,
       read: async () => ({ fields: { statusType: "started" }, url: "" }),
     };
-    const service = new AutomationService(file(), { "linear-issue": source }, async () => {});
+    const service = new AutomationService(memDb(), { "linear-issue": source }, async () => {});
     const first = (await service.create(input, "U0ALICE")).automation!;
     for (let i = 1; i < 100; i++) await service.create(input, "U0ALICE");
     service.pause(first.id, "U0ALICE");
@@ -179,7 +188,7 @@ describe("automations", () => {
     };
     let allowed = true;
     const service = new AutomationService(
-      file(),
+      memDb(),
       { "linear-issue": source },
       async () => {
         sent++;
@@ -202,7 +211,7 @@ describe("automations", () => {
     let now = Date.parse("2026-01-01T08:00:00Z");
     let failing = false;
     let notices = 0;
-    const filename = file();
+    const db = memDb();
     const source: AutomationSource = {
       fields: ["statusType"],
       validId: () => true,
@@ -212,7 +221,7 @@ describe("automations", () => {
       },
     };
     const service = new AutomationService(
-      filename,
+      db,
       { "linear-issue": source },
       async () => {
         notices++;
@@ -237,21 +246,24 @@ describe("automations", () => {
   });
 
   test("trims condition.equals before persisting and comparing", async () => {
-    const filename = file();
+    const db = memDb();
     let status = "In Progress";
     const source: AutomationSource = {
       fields: ["status"],
       validId: () => true,
       read: async () => ({ fields: { status }, url: "https://linear.app/issue/ENG-123" }),
     };
-    const service = new AutomationService(filename, { "linear-issue": source }, async () => {});
+    const service = new AutomationService(db, { "linear-issue": source }, async () => {});
     const created = await service.create(
       { source: input.source, condition: { field: "status", equals: "  Done  " } },
       "U0ALICE",
     );
     expect(created.alreadyMet).toBe(false);
     expect(created.automation?.condition.equals).toBe("Done");
-    expect(JSON.parse(readFileSync(filename, "utf8")).automations[0].condition.equals).toBe("Done");
+    expect(
+      (db.prepare("SELECT condition_equals FROM automations").get() as { condition_equals: string })
+        .condition_equals,
+    ).toBe("Done");
 
     status = "Done";
     expect(
@@ -263,70 +275,85 @@ describe("automations", () => {
   });
 
   test("prunes expired and excess completed automations while keeping active and paused ones", async () => {
-    const filename = file();
+    const db = openAppDatabase(dbPath());
     const base = Date.parse("2026-06-01T12:00:00Z");
     const oldTime = new Date(base - COMPLETED_AUTOMATION_RETENTION_MS - 60_000).toISOString();
-    const automations: Automation[] = [
-      {
-        id: "active-1",
-        creatorId: "U0ALICE",
-        source: input.source,
-        condition: input.condition,
-        recipientId: "U0ALICE",
-        lastValue: "started",
-        nextAt: new Date(base + 15 * 60_000).toISOString(),
-        expiresAt: new Date(base + 30 * 86_400_000).toISOString(),
-        status: "active",
-        failures: 0,
-        errorNotified: false,
-      },
-      {
-        id: "paused-1",
-        creatorId: "U0ALICE",
-        source: input.source,
-        condition: input.condition,
-        recipientId: "U0ALICE",
-        lastValue: "started",
-        nextAt: new Date(base + 15 * 60_000).toISOString(),
-        expiresAt: new Date(base + 30 * 86_400_000).toISOString(),
-        status: "paused",
-        failures: 0,
-        errorNotified: false,
-      },
-      {
-        id: "old-completed",
-        creatorId: "U0ALICE",
-        source: input.source,
-        condition: input.condition,
-        recipientId: "U0ALICE",
-        lastValue: "completed",
-        nextAt: oldTime,
-        expiresAt: new Date(base + 86_400_000).toISOString(),
-        status: "completed",
-        failures: 0,
-        errorNotified: false,
-      },
-    ];
+    const insert = db.prepare(
+      `INSERT INTO automations (
+        id, creator_id, source_kind, source_id, condition_field, condition_equals,
+        recipient_id, last_value, next_at, expires_at, status, completed_at,
+        failures, error_notified
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    insert.run(
+      "active-1",
+      "U0ALICE",
+      input.source.kind,
+      input.source.id,
+      input.condition.field,
+      input.condition.equals,
+      "U0ALICE",
+      "started",
+      new Date(base + 15 * 60_000).toISOString(),
+      new Date(base + 30 * 86_400_000).toISOString(),
+      "active",
+      null,
+      0,
+      0,
+    );
+    insert.run(
+      "paused-1",
+      "U0ALICE",
+      input.source.kind,
+      input.source.id,
+      input.condition.field,
+      input.condition.equals,
+      "U0ALICE",
+      "started",
+      new Date(base + 15 * 60_000).toISOString(),
+      new Date(base + 30 * 86_400_000).toISOString(),
+      "paused",
+      null,
+      0,
+      0,
+    );
+    insert.run(
+      "old-completed",
+      "U0ALICE",
+      input.source.kind,
+      input.source.id,
+      input.condition.field,
+      input.condition.equals,
+      "U0ALICE",
+      "completed",
+      oldTime,
+      new Date(base + 86_400_000).toISOString(),
+      "completed",
+      null,
+      0,
+      0,
+    );
     for (let i = 0; i < MAX_RETAINED_COMPLETED_AUTOMATIONS + 10; i++) {
       const completedAt = new Date(
         base - (MAX_RETAINED_COMPLETED_AUTOMATIONS + 10 - i) * 1000,
       ).toISOString();
-      automations.push({
-        id: `completed-${i}`,
-        creatorId: "U0ALICE",
-        source: input.source,
-        condition: input.condition,
-        recipientId: "U0ALICE",
-        lastValue: "completed",
-        nextAt: completedAt,
-        expiresAt: new Date(base + 86_400_000).toISOString(),
-        status: "completed",
+      insert.run(
+        `completed-${i}`,
+        "U0ALICE",
+        input.source.kind,
+        input.source.id,
+        input.condition.field,
+        input.condition.equals,
+        "U0ALICE",
+        "completed",
         completedAt,
-        failures: 0,
-        errorNotified: false,
-      });
+        new Date(base + 86_400_000).toISOString(),
+        "completed",
+        completedAt,
+        0,
+        0,
+      );
     }
-    writeFileSync(filename, JSON.stringify({ version: 1, automations }), { mode: 0o600 });
 
     const source: AutomationSource = {
       fields: ["statusType"],
@@ -334,13 +361,13 @@ describe("automations", () => {
       read: async () => ({ fields: { statusType: "started" }, url: "" }),
     };
     const service = new AutomationService(
-      filename,
+      db,
       { "linear-issue": source },
       async () => {},
       () => base,
     );
     await service.create(input, "U0ALICE");
-    const persisted = JSON.parse(readFileSync(filename, "utf8")).automations as Array<{
+    const persisted = db.prepare("SELECT id, status FROM automations").all() as Array<{
       id: string;
       status: string;
     }>;
@@ -353,6 +380,7 @@ describe("automations", () => {
     expect(persisted.filter((item) => item.status === "completed")).toHaveLength(
       MAX_RETAINED_COMPLETED_AUTOMATIONS,
     );
+    db.close();
   });
 
   test("stop() aborts in-flight polls promptly without counting them as failures, and tool forwards signal", async () => {
@@ -376,7 +404,7 @@ describe("automations", () => {
       },
     };
     const service = new AutomationService(
-      file(),
+      memDb(),
       { "linear-issue": source },
       async () => {},
       () => now,
@@ -427,7 +455,7 @@ describe("automations", () => {
   test("coalesces non-notifying tick saves to one write while claiming notifications before send", async () => {
     let now = Date.parse("2026-01-01T08:00:00Z");
     let status = "started";
-    const filename = file();
+    const db = openAppDatabase(dbPath());
     const source: AutomationSource = {
       fields: ["statusType"],
       validId: () => true,
@@ -437,7 +465,7 @@ describe("automations", () => {
       }),
     };
     const service = new AutomationService(
-      filename,
+      db,
       { "linear-issue": source },
       async () => {},
       () => now,
@@ -446,12 +474,11 @@ describe("automations", () => {
     await service.create(input, "U0ALICE");
     await service.create(input, "U0ALICE");
 
-    const store = (service as any).store;
-    const originalSave = store.save.bind(store);
+    const originalSave = (service as any).save.bind(service);
     let saves = 0;
-    store.save = (value: unknown) => {
+    (service as any).save = () => {
       saves++;
-      return originalSave(value);
+      return originalSave();
     };
 
     now += 15 * 60_000;
@@ -463,7 +490,7 @@ describe("automations", () => {
     // If claiming a notification fails to persist, send() must not be called and status stays active.
     let sent = 0;
     const failingService = new AutomationService(
-      filename,
+      db,
       { "linear-issue": source },
       async () => {
         sent++;
@@ -471,7 +498,7 @@ describe("automations", () => {
       () => now,
     );
     status = "completed";
-    (failingService as any).store.save = () => {
+    (failingService as any).save = () => {
       throw new Error("disk full");
     };
     now += 15 * 60_000;
@@ -480,5 +507,6 @@ describe("automations", () => {
     await failingService.stop();
     expect(sent).toBe(0);
     expect(failingService.list("U0ALICE").every((a) => a.status === "active")).toBe(true);
+    db.close();
   });
 });

@@ -1,7 +1,7 @@
+import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
-import { JsonStateStore } from "./json-file.ts";
 import { type LogWriter, writeStructuredLog } from "./log.ts";
+import { migrateAppDatabase } from "./storage/app-db.ts";
 
 export interface Observation {
   fields: Record<string, string>;
@@ -37,32 +37,26 @@ const LIFETIME_MS = 30 * 86_400_000;
 export const COMPLETED_AUTOMATION_RETENTION_MS = 7 * 86_400_000;
 export const MAX_RETAINED_COMPLETED_AUTOMATIONS = 200;
 
-const isoDateString = z.string().refine((value) => Number.isFinite(Date.parse(value)));
-
-const storedAutomationSchema = z.object({
-  id: z.string(),
-  creatorId: z.string(),
-  source: z.object({ kind: z.string(), id: z.string() }),
-  condition: z.object({ field: z.string(), equals: z.string() }),
-  recipientId: z.string(),
-  lastValue: z.string(),
-  nextAt: isoDateString,
-  expiresAt: isoDateString,
-  status: z.enum(["active", "paused", "completed"]),
-  completedAt: isoDateString.optional(),
-  failures: z.number().int().nonnegative(),
-  errorNotified: z.boolean(),
-});
-
-const storedAutomationStoreSchema = z.object({
-  version: z.literal(1),
-  automations: z.array(storedAutomationSchema),
-});
+interface AutomationRow {
+  id: string;
+  creator_id: string;
+  source_kind: string;
+  source_id: string;
+  condition_field: string;
+  condition_equals: string;
+  recipient_id: string;
+  last_value: string;
+  next_at: string;
+  expires_at: string;
+  status: "active" | "paused" | "completed";
+  completed_at: string | null;
+  failures: number;
+  error_notified: number;
+}
 
 /** A bounded, deterministic poller. Sources and actions are supplied by trusted service code. */
 export class AutomationService {
   private readonly items = new Map<string, Automation>();
-  private readonly store: JsonStateStore<{ version: 1; automations: Automation[] }>;
   private timer?: ReturnType<typeof setTimeout>;
   private running?: Promise<void>;
   private abortController?: AbortController;
@@ -70,7 +64,7 @@ export class AutomationService {
   private retryNotBefore = 0;
 
   constructor(
-    path: string,
+    private readonly db: Database,
     private readonly sources: Record<string, AutomationSource>,
     private readonly send: (
       recipientId: string,
@@ -81,24 +75,33 @@ export class AutomationService {
     private readonly canRun: (creatorId: string) => boolean = () => true,
     private readonly log: LogWriter = writeStructuredLog,
   ) {
-    this.store = new JsonStateStore<{ version: 1; automations: Automation[] }>({
-      path,
-      onCorrupt: "quarantine",
-      component: "automations",
-      errorType: "CorruptAutomationStore",
-      corruptMessage: "Automation store unreadable; moved aside",
-      log: this.log,
-      parse: (raw) => {
-        const parsed = storedAutomationStoreSchema.safeParse(raw);
-        if (!parsed.success) throw new Error("Invalid automation store");
-        return parsed.data;
-      },
-    });
-    const stored = this.store.load();
-    if (stored) {
-      for (const item of stored.automations) this.items.set(item.id, item);
-      for (const id of this.prunedItems().prunedIds) this.items.delete(id);
+    migrateAppDatabase(this.db, this.now);
+    const rows = this.db
+      .prepare(
+        `SELECT id, creator_id, source_kind, source_id, condition_field, condition_equals,
+                recipient_id, last_value, next_at, expires_at, status, completed_at,
+                failures, error_notified
+         FROM automations`,
+      )
+      .all() as AutomationRow[];
+    for (const row of rows) {
+      const item: Automation = {
+        id: row.id,
+        creatorId: row.creator_id,
+        source: { kind: row.source_kind, id: row.source_id },
+        condition: { field: row.condition_field, equals: row.condition_equals },
+        recipientId: row.recipient_id,
+        lastValue: row.last_value,
+        nextAt: row.next_at,
+        expiresAt: row.expires_at,
+        status: row.status,
+        ...(row.completed_at !== null ? { completedAt: row.completed_at } : {}),
+        failures: row.failures,
+        errorNotified: row.error_notified !== 0,
+      };
+      this.items.set(item.id, item);
     }
+    for (const id of this.prunedItems().prunedIds) this.items.delete(id);
   }
 
   start(): void {
@@ -240,7 +243,42 @@ export class AutomationService {
   }
   private save(): void {
     const { kept, prunedIds } = this.prunedItems();
-    this.store.save({ version: 1, automations: kept });
+    const clear = this.db.prepare("DELETE FROM automations");
+    const insert = this.db.prepare(
+      `INSERT INTO automations (
+        id, creator_id, source_kind, source_id, condition_field, condition_equals,
+        recipient_id, last_value, next_at, expires_at, status, completed_at,
+        failures, error_notified
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      clear.run();
+      for (const item of kept) {
+        insert.run(
+          item.id,
+          item.creatorId,
+          item.source.kind,
+          item.source.id,
+          item.condition.field,
+          item.condition.equals,
+          item.recipientId,
+          item.lastValue,
+          item.nextAt,
+          item.expiresAt,
+          item.status,
+          item.completedAt ?? null,
+          item.failures,
+          item.errorNotified ? 1 : 0,
+        );
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {}
+      throw error;
+    }
     for (const id of prunedIds) this.items.delete(id);
     this.retryNotBefore = 0;
   }

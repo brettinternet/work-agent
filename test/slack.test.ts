@@ -1,7 +1,5 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, mock, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { AbuseGate } from "../src/abuse-gate.ts";
 import {
   type AgentBackend,
@@ -23,6 +21,24 @@ import { AutomationService } from "../src/automations.ts";
 import type { RequestLog, StructuredLog } from "../src/log.ts";
 import { CHANNEL_REPLY_GUIDANCE, SLACK_MESSAGE_LIMIT } from "../src/messages.ts";
 import { ScheduleService } from "../src/schedules.ts";
+import { migrateAppDatabase } from "../src/storage/app-db.ts";
+
+function seededCatchUpDb(lastReconciledAt: number): Database {
+  const db = new Database(":memory:");
+  migrateAppDatabase(db);
+  db.prepare("INSERT INTO slack_catch_up_meta (id, last_reconciled_at) VALUES (1, ?)").run(
+    lastReconciledAt,
+  );
+  return db;
+}
+
+function readLastReconciledAt(db: Database): number | undefined {
+  return (
+    db.prepare("SELECT last_reconciled_at FROM slack_catch_up_meta WHERE id = 1").get() as {
+      last_reconciled_at: number;
+    } | null
+  )?.last_reconciled_at;
+}
 
 type SlackEventHandler = (input: {
   body: { event_id: string };
@@ -266,20 +282,15 @@ describe("SlackAgent transport", () => {
   });
 
   test("replies to bounded eligible messages missed while offline", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-"));
-    const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
-    writeFileSync(
-      statePath,
-      `${JSON.stringify({ version: 1, lastReconciledAt: now - 60_000, processedMessages: [] })}\n`,
-    );
+    const db = seededCatchUpDb(now - 60_000);
     const run = mock(async (_request: unknown) => "caught up");
     const agent = new SlackAgent({
       botToken: "xoxb-test",
       appToken: "xapp-test",
       allowedUserIds: new Set(["U_ALLOWED"]),
       agent: backend(run),
-      catchUp: { statePath, cooldownMs: 0, now: () => now },
+      catchUp: { db, cooldownMs: 0, now: () => now },
       random: () => 1,
     });
     app.client.users.conversations
@@ -340,18 +351,13 @@ describe("SlackAgent transport", () => {
       expect(app.client.conversations.history).toHaveBeenCalledTimes(2);
     } finally {
       await agent.stop();
-      rmSync(directory, { recursive: true, force: true });
+      db.close();
     }
   });
 
   test("ignores a thread parent Slack returns outside the catch-up window", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-parent-"));
-    const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
-    writeFileSync(
-      statePath,
-      `${JSON.stringify({ version: 1, lastReconciledAt: now - 60_000, processedMessages: [] })}\n`,
-    );
+    const db = seededCatchUpDb(now - 60_000);
     const run = mock(async (_request: unknown) => "caught up");
     const reconciler = backend(run);
     reconciler.listConversations = async () => [
@@ -367,7 +373,7 @@ describe("SlackAgent transport", () => {
       appToken: "xapp-test",
       allowedUserIds: new Set(["U_ALLOWED"]),
       agent: reconciler,
-      catchUp: { statePath, cooldownMs: 0, now: () => now },
+      catchUp: { db, cooldownMs: 0, now: () => now },
     });
     app.client.conversations.replies.mockImplementationOnce(async () => ({
       messages: [
@@ -386,18 +392,13 @@ describe("SlackAgent transport", () => {
       expect(run).not.toHaveBeenCalled();
     } finally {
       await agent.stop();
-      rmSync(directory, { recursive: true, force: true });
+      db.close();
     }
   });
 
   test("silently skips stored conversations the bot can no longer access", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-stale-"));
-    const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
-    writeFileSync(
-      statePath,
-      `${JSON.stringify({ version: 1, lastReconciledAt: now - 60_000, processedMessages: [] })}\n`,
-    );
+    const db = seededCatchUpDb(now - 60_000);
     const reconciler = backend(mock(async () => "caught up"));
     reconciler.listConversations = async () => [
       {
@@ -426,7 +427,7 @@ describe("SlackAgent transport", () => {
       allowedUserIds: new Set(["U_ALLOWED"]),
       agent: reconciler,
       operatorLog: (record) => operatorLogs.push(record),
-      catchUp: { statePath, cooldownMs: 0, now: () => now },
+      catchUp: { db, cooldownMs: 0, now: () => now },
     });
     app.client.conversations.replies
       .mockImplementationOnce(async () => {
@@ -450,21 +451,16 @@ describe("SlackAgent transport", () => {
       await waitUntil(() => app.client.conversations.replies.mock.calls.length === 3);
       await Bun.sleep(10);
       expect(operatorLogs.filter((record) => record.event === "operator_error")).toEqual([]);
-      expect(JSON.parse(await Bun.file(statePath).text()).lastReconciledAt).toBe(now);
+      expect(readLastReconciledAt(db)).toBe(now);
     } finally {
       await agent.stop();
-      rmSync(directory, { recursive: true, force: true });
+      db.close();
     }
   });
 
   test("only catches up messages with no evidence of a later reply or prior handling", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-unanswered-"));
-    const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
-    writeFileSync(
-      statePath,
-      `${JSON.stringify({ version: 1, lastReconciledAt: now - 60_000, processedMessages: [] })}\n`,
-    );
+    const db = seededCatchUpDb(now - 60_000);
     const run = mock(async (_request: unknown) => "caught up");
     const reconciler = backend(run);
     reconciler.listConversations = async () => [
@@ -486,7 +482,7 @@ describe("SlackAgent transport", () => {
       appToken: "xapp-test",
       allowedUserIds: new Set(["U_ALLOWED"]),
       agent: reconciler,
-      catchUp: { statePath, cooldownMs: 0, now: () => now },
+      catchUp: { db, cooldownMs: 0, now: () => now },
       random: () => 1,
     });
     app.client.users.conversations.mockImplementationOnce(async () => ({
@@ -562,25 +558,20 @@ describe("SlackAgent transport", () => {
       });
     } finally {
       await agent.stop();
-      rmSync(directory, { recursive: true, force: true });
+      db.close();
     }
   });
 
   test("does not advance markReconciled when targets exceed maxHistoryRequests", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-limit-"));
-    const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
     const initialReconciledAt = now - 60_000;
-    writeFileSync(
-      statePath,
-      `${JSON.stringify({ version: 1, lastReconciledAt: initialReconciledAt, processedMessages: [] })}\n`,
-    );
+    const db = seededCatchUpDb(initialReconciledAt);
     const agent = new SlackAgent({
       botToken: "xoxb-test",
       appToken: "xapp-test",
       allowedUserIds: new Set(["U_ALLOWED"]),
       agent: backend(mock(async () => "caught up")),
-      catchUp: { statePath, cooldownMs: 0, maxHistoryRequests: 2, now: () => now },
+      catchUp: { db, cooldownMs: 0, maxHistoryRequests: 2, now: () => now },
     });
     app.client.users.conversations.mockImplementationOnce(async () => ({
       channels: [
@@ -596,31 +587,19 @@ describe("SlackAgent transport", () => {
       await waitUntil(() => app.client.conversations.history.mock.calls.length === 2);
       await Bun.sleep(10);
       expect(app.client.conversations.history).toHaveBeenCalledTimes(2);
-      expect(JSON.parse(await Bun.file(statePath).text()).lastReconciledAt).toBe(
-        initialReconciledAt,
-      );
+      expect(readLastReconciledAt(db)).toBe(initialReconciledAt);
     } finally {
       await agent.stop();
-      rmSync(directory, { recursive: true, force: true });
+      db.close();
     }
   });
 
   test("catches unanswered DM/thread requests followed by chatter and human-replied channel mentions", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-chatter-"));
-    const statePath = join(directory, "state.json");
-    const threadReplyStatePath = join(directory, "thread-replies.json");
     const now = 1_710_000_000_000;
-    writeFileSync(
-      statePath,
-      `${JSON.stringify({ version: 1, lastReconciledAt: now - 60_000, processedMessages: [] })}\n`,
-    );
-    writeFileSync(
-      threadReplyStatePath,
-      `${JSON.stringify({
-        pending: [],
-        owners: [["C1:1709999900.000100", { userId: "U_ALLOWED", expiresAt: Date.now() + 60_000 }]],
-      })}\n`,
-    );
+    const db = seededCatchUpDb(now - 60_000);
+    db.prepare(
+      "INSERT INTO thread_replies (kind, thread_id, user_id, expires_at, seq) VALUES ('owner', ?, ?, ?, 1)",
+    ).run("C1:1709999900.000100", "U_ALLOWED", Date.now() + 60_000);
     const run = mock(async (_request: unknown) => "caught up");
     const reconciler = backend(run);
     reconciler.listConversations = async () => [
@@ -636,8 +615,8 @@ describe("SlackAgent transport", () => {
       appToken: "xapp-test",
       allowedUserIds: new Set(["U_ALLOWED"]),
       agent: reconciler,
-      threadReplyStatePath,
-      catchUp: { statePath, cooldownMs: 0, now: () => now },
+      appDb: db,
+      catchUp: { db, cooldownMs: 0, now: () => now },
       random: () => 1,
     });
     app.client.users.conversations.mockImplementationOnce(async () => ({
@@ -706,18 +685,13 @@ describe("SlackAgent transport", () => {
       ]);
     } finally {
       await agent.stop();
-      rmSync(directory, { recursive: true, force: true });
+      db.close();
     }
   });
 
   test("dispatches caught-up turns concurrently without blocking sequentially on each LLM run", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-concurrent-"));
-    const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
-    writeFileSync(
-      statePath,
-      `${JSON.stringify({ version: 1, lastReconciledAt: now - 60_000, processedMessages: [] })}\n`,
-    );
+    const db = seededCatchUpDb(now - 60_000);
     const first = deferred<string>();
     const second = deferred<string>();
     const started: string[] = [];
@@ -730,7 +704,7 @@ describe("SlackAgent transport", () => {
       appToken: "xapp-test",
       allowedUserIds: new Set(["U_ALLOWED"]),
       agent: backend(run),
-      catchUp: { statePath, cooldownMs: 0, now: () => now },
+      catchUp: { db, cooldownMs: 0, now: () => now },
       random: () => 1,
     });
     app.client.users.conversations.mockImplementationOnce(async () => ({
@@ -750,25 +724,20 @@ describe("SlackAgent transport", () => {
       await agent.start();
       await waitUntil(() => started.length === 2);
       expect(started).toEqual(["dm:D1", "dm:D2"]);
-      expect(JSON.parse(await Bun.file(statePath).text()).lastReconciledAt).toBe(now);
+      expect(readLastReconciledAt(db)).toBe(now);
       first.resolve("done 1");
       second.resolve("done 2");
     } finally {
       first.resolve("done 1");
       second.resolve("done 2");
       await agent.stop();
-      rmSync(directory, { recursive: true, force: true });
+      db.close();
     }
   });
 
   test("deduplicates a message delivered live while catch-up scans it", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-race-"));
-    const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
-    writeFileSync(
-      statePath,
-      `${JSON.stringify({ version: 1, lastReconciledAt: now - 60_000, processedMessages: [] })}\n`,
-    );
+    const db = seededCatchUpDb(now - 60_000);
     const result = deferred<string>();
     const run = mock(async (_request: unknown) => result.promise);
     const agent = new SlackAgent({
@@ -776,7 +745,7 @@ describe("SlackAgent transport", () => {
       appToken: "xapp-test",
       allowedUserIds: new Set(["U_ALLOWED"]),
       agent: backend(run),
-      catchUp: { statePath, cooldownMs: 0, now: () => now },
+      catchUp: { db, cooldownMs: 0, now: () => now },
       random: () => 1,
     });
     app.client.users.conversations.mockImplementationOnce(async () => ({
@@ -815,24 +784,19 @@ describe("SlackAgent transport", () => {
     } finally {
       result.resolve("done");
       await agent.stop();
-      rmSync(directory, { recursive: true, force: true });
+      db.close();
     }
   });
 
   test("defers catch-up after a recent reconciliation", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "work-agent-catch-up-cooldown-"));
-    const statePath = join(directory, "state.json");
     const now = 1_710_000_000_000;
-    writeFileSync(
-      statePath,
-      `${JSON.stringify({ version: 1, lastReconciledAt: now - 1_000, processedMessages: [] })}\n`,
-    );
+    const db = seededCatchUpDb(now - 1_000);
     const agent = new SlackAgent({
       botToken: "xoxb-test",
       appToken: "xapp-test",
       allowedUserIds: new Set(["U_ALLOWED"]),
       agent: backend(mock(async () => "response")),
-      catchUp: { statePath, cooldownMs: 300_000, now: () => now },
+      catchUp: { db, cooldownMs: 300_000, now: () => now },
     });
 
     try {
@@ -842,7 +806,7 @@ describe("SlackAgent transport", () => {
       expect(app.client.conversations.history).not.toHaveBeenCalled();
     } finally {
       await agent.stop();
-      rmSync(directory, { recursive: true, force: true });
+      db.close();
     }
   });
 
@@ -1350,15 +1314,14 @@ describe("SlackAgent transport", () => {
   });
 
   test("reacts to a repeated authorization denial after restart", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "work-agent-denials-"));
-    const denialStatePath = join(directory, "slack-denials.json");
+    const db = new Database(":memory:");
     try {
       new SlackAgent({
         botToken: "xoxb-test",
         appToken: "xapp-test",
         allowedUserIds: new Set(["U_ALLOWED"]),
         agent: backend(mock(async () => "response")),
-        denialStatePath,
+        appDb: db,
       });
       const firstSlack = client();
       await app.handlers.get("app_mention")!({
@@ -1372,7 +1335,7 @@ describe("SlackAgent transport", () => {
         appToken: "xapp-test",
         allowedUserIds: new Set(["U_ALLOWED"]),
         agent: backend(mock(async () => "response")),
-        denialStatePath,
+        appDb: db,
       });
       const restartedSlack = client();
       await app.handlers.get("app_mention")!({
@@ -1399,7 +1362,7 @@ describe("SlackAgent transport", () => {
         name: "no_entry",
       });
     } finally {
-      rmSync(directory, { recursive: true, force: true });
+      db.close();
     }
   });
 
@@ -1904,10 +1867,7 @@ describe("SlackAgent transport", () => {
   });
 
   test("scopes bot schedule management to creators and configured Slack operators", async () => {
-    const schedules = new ScheduleService(
-      join(mkdtempSync(join(tmpdir(), "slack-bot-schedules-")), "schedules.json"),
-      async () => {},
-    );
+    const schedules = new ScheduleService(new Database(":memory:"), async () => {});
     const results: unknown[] = [];
     const run = mock(async (request: Parameters<AgentBackend["run"]>[0]) => {
       const actions = request.context!.schedules!;
@@ -1976,7 +1936,7 @@ describe("SlackAgent transport", () => {
 
   test("scopes automation actions to the requester and Slack operators", async () => {
     const automations = new AutomationService(
-      join(mkdtempSync(join(tmpdir(), "slack-bot-automations-")), "automations.json"),
+      new Database(":memory:"),
       {
         "linear-issue": {
           fields: ["statusType"],
@@ -2393,9 +2353,8 @@ describe("SlackAgent transport", () => {
   });
 
   test("ignores a bystander's thanks without losing the requester's pending answer across restart", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "slack-thread-turn-"));
+    const db = new Database(":memory:");
     try {
-      const statePath = join(directory, "pending.json");
       const run = mock(
         async () => "I sent <@U_CFB> the first reminder. What time and timezone should I use?",
       );
@@ -2404,7 +2363,7 @@ describe("SlackAgent transport", () => {
         appToken: "xapp-test",
         allowedUserIds: new Set(["U_ALLOWED", "U_CFB"]),
         agent: backend(run),
-        threadReplyStatePath: statePath,
+        appDb: db,
       });
       await first.start();
       const slack = client();
@@ -2421,7 +2380,7 @@ describe("SlackAgent transport", () => {
         appToken: "xapp-test",
         allowedUserIds: new Set(["U_ALLOWED", "U_CFB"]),
         agent: backend(resumed, async () => true),
-        threadReplyStatePath: statePath,
+        appDb: db,
       });
       await second.start();
       const reply = app.handlers.get("message")!;
@@ -2481,7 +2440,7 @@ describe("SlackAgent transport", () => {
       });
       expect(resumed).toHaveBeenCalledTimes(1);
     } finally {
-      rmSync(directory, { recursive: true, force: true });
+      db.close();
     }
   });
 
@@ -2750,14 +2709,13 @@ describe("SlackAgent transport", () => {
       persisted.add(conversationId);
       return "first response";
     });
-    const directory = mkdtempSync(join(tmpdir(), "slack-thread-owner-"));
-    const statePath = join(directory, "pending.json");
+    const db = new Database(":memory:");
     new SlackAgent({
       botToken: "xoxb-test",
       appToken: "xapp-test",
       allowedUserIds: new Set(["U_ALLOWED"]),
       agent: backend(firstRun),
-      threadReplyStatePath: statePath,
+      appDb: db,
     });
     const slack = client();
     await app.handlers.get("app_mention")!({
@@ -2773,7 +2731,7 @@ describe("SlackAgent transport", () => {
       appToken: "xapp-test",
       allowedUserIds: new Set(["U_ALLOWED"]),
       agent: backend(restartedRun, hasConversation),
-      threadReplyStatePath: statePath,
+      appDb: db,
     });
     const restartedMessage = app.handlers.get("message")!;
     const reply = {
@@ -2809,7 +2767,7 @@ describe("SlackAgent transport", () => {
       expect.any(Object),
     );
     expect(hasConversation.mock.calls).toEqual([["C1:20"], ["C1:29"]]);
-    rmSync(directory, { recursive: true, force: true });
+    db.close();
   });
 
   test("deduplicates app mentions delivered through channel message subscriptions", async () => {
