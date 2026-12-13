@@ -1,11 +1,12 @@
 ---
 id: SDB-81
-title: Add lazy tool-group loading (enable_tools) for Pi and bridged toolsets
+title: Add lazy tool-group loading (enable_tools) on pi-durable
 status: todo
 priority: high
 labels: [architecture, performance]
+blocked_by: [SDB-88]
 created: 2026-12-13T17:36:25Z
-updated: 2026-12-13T17:36:25Z
+updated: 2026-12-13T18:41:16Z
 ---
 
 As work-agent accumulates brokered workspace/Git/repo-fun tools, GitHub PR/issue tools, Slack thread/DM/schedule/automation tools, and upstream MCP servers (such as Linear), registering every tool schema upfront bloats system prompts, increases token spend, and degrades tool selection accuracy.
