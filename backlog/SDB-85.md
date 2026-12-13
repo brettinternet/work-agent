@@ -1,12 +1,12 @@
 ---
 id: SDB-85
 title: Add idle-gap local-time context headers and SVG-to-PNG chart visuals for Slack threads
-status: todo
+status: in-progress
 priority: medium
 labels: [product, ux]
 blocked_by: [SDB-88]
 created: 2026-12-13T17:36:25Z
-updated: 2026-12-13T18:41:18Z
+updated: 2026-12-13T19:19:46Z
 ---
 
 Two lightweight UX improvements from ../agent translate cleanly to Slack work threads on pi-durable (SDB-88):
