@@ -1,11 +1,9 @@
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants, realpathSync } from "node:fs";
-import { access, lstat, mkdir, readFile, stat } from "node:fs/promises";
+import { access, lstat, readFile, stat } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { promisify } from "node:util";
 import type {
   AuthOperationOptions,
   Credential,
@@ -20,21 +18,6 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { WebClient } from "@slack/web-api";
 import { z } from "zod";
-import { BACKENDS } from "./backend-table.ts";
-import {
-  claudeProcessEnvironment,
-  claudeSandboxProfile,
-  claudeSupportsMcpBridge,
-  claudeSupportsSystemPrompt,
-  defaultClaudeHome,
-} from "./claude-backend.ts";
-import {
-  codexProcessEnvironment,
-  codexSandboxProfile,
-  codexSupportsMcpBridge,
-  codexSupportsSystemPrompt,
-  defaultCodexHome,
-} from "./codex-backend.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { isConversationStoreCorrupt } from "./conversation-store.ts";
 import { checkGithubReadiness } from "./github-client.ts";
@@ -44,8 +27,8 @@ import {
   LOCAL_PROTOCOL_VERSION,
   MAX_LOCAL_FRAME_BYTES,
 } from "./local-protocol.ts";
-import { PI_RESOURCE_POLICY_DESCRIPTION } from "./pi-backend.ts";
-import { backendServiceDir, writeVerifiedPolicyFile } from "./seatbelt.ts";
+import { McpContextProvider } from "./mcp-context.ts";
+import { defaultSessionDirectory, PI_RESOURCE_POLICY_DESCRIPTION } from "./pi-backend.ts";
 
 export type DoctorStatus = "pass" | "fail" | "warning";
 
@@ -74,11 +57,15 @@ interface DoctorDependencies {
   socketAvailable?: (path: string) => Promise<boolean>;
   runningLocalSocket?: (path: string) => Promise<boolean>;
   piReady?: (workspace: string) => Promise<string>;
-  codexReady?: (config: Config) => Promise<string>;
-  claudeReady?: (config: Config) => Promise<string>;
   githubReady?: () => Promise<string>;
   homeDirectory?: string;
   agentDirectory?: string;
+}
+
+export interface BackendReadinessChecks {
+  pi?: (workspace: string) => Promise<string>;
+  github?: () => Promise<string>;
+  mcpProvider?: McpContextProvider;
 }
 
 const REQUIRED_SETTINGS = [
@@ -163,14 +150,7 @@ export async function workspaceCredentialOverlap(
           ],
         ]
       : []),
-    ...Object.values(BACKENDS).flatMap(
-      (backend): Array<[string, string]> => [
-        [backend.storageSetting, backend.sessionHome(config)],
-        ...(backend.serviceDir
-          ? [[`${backend.label} service directory`, backend.serviceDir(config)] as [string, string]]
-          : []),
-      ],
-    ),
+    ["WORK_AGENT_SESSION_DIR", sessionDirectory(config)],
     ["the local control socket directory", dirname(config.socketPath)],
     ["the service environment file", join(homeDirectory, ".config", "work-agent", "service.env")],
   ];
@@ -180,16 +160,16 @@ export async function workspaceCredentialOverlap(
   return undefined;
 }
 
-/** Only backends with an external conversation mapping store return a path. */
-function backendStorePath(config: Config): string | undefined {
-  const backend = BACKENDS[config.agentBackend];
-  if (!backend.hasConversationStore) return undefined;
-  return join(backend.serviceDir?.(config) ?? backend.sessionHome(config), "conversations.json");
+function sessionDirectory(config: Config): string {
+  return config.sessionDir ?? defaultSessionDirectory(config.workspace);
+}
+
+function conversationStorePath(config: Config): string {
+  return join(sessionDirectory(config), "conversations.json");
 }
 
 async function checkSessionPath(config: Config): Promise<void> {
-  const sessionPath = BACKENDS[config.agentBackend].sessionHome(config);
-  const existing = await nearestExistingPath(sessionPath);
+  const existing = await nearestExistingPath(sessionDirectory(config));
   const metadata = await stat(existing);
   if (!metadata.isDirectory()) throw new Error("an existing path component is not a directory");
   await access(existing, constants.W_OK | constants.X_OK);
@@ -353,188 +333,20 @@ class ReadOnlyPiCredentials implements CredentialStore {
   }
 }
 
-const executeFile = promisify(execFile);
-
-interface CliReadinessDependencies {
-  executeFile?: typeof executeFile;
-  platform?: NodeJS.Platform;
-}
-
-interface CliReadinessSpec {
-  command: string;
-  cliLabel: string;
-  unsupportedPlatformMessage: string;
-  readOnlyOnlyMessage?: string;
-  home(config: Config): string;
-  executable(config: Config): string | undefined;
-  executableEnvVar: string;
-  env(home: string): NodeJS.ProcessEnv;
-  helpArgs: readonly string[];
-  supportsSystemPrompt(help: string): boolean;
-  supportsMcpBridge(help: string): boolean;
-  mcpBridgeUnsupportedMessage: string;
-  authArgs: readonly string[];
-  missingAuthMessage(home: string): string;
-  sandboxProfile(config: Config, home: string, executable: string): string;
-  confinementErrorMessage: string;
-  readyMessage(config: Config): string;
-  systemPromptFallbackMessage: string;
-}
-
-/**
- * `sandbox-exec -p` truncates long profiles, so readiness checks the same way
- * the backends run: from a verified profile file in the service-owned directory.
- */
-function writeProfile(home: string, profile: string): string {
-  const path = join(backendServiceDir(home), "readiness.sb");
-  writeVerifiedPolicyFile(path, profile);
-  return path;
-}
-
-async function checkCliReadiness(
-  spec: CliReadinessSpec,
+export async function checkBackendReadiness(
   config: Config,
-  dependencies: CliReadinessDependencies = {},
+  checks: BackendReadinessChecks = {},
 ): Promise<string> {
-  const run = dependencies.executeFile ?? executeFile;
-  if ((dependencies.platform ?? process.platform) !== "darwin") {
-    throw new Error(spec.unsupportedPlatformMessage);
-  }
-  if (spec.readOnlyOnlyMessage && config.agentMode !== "read-only") {
-    throw new Error(spec.readOnlyOnlyMessage);
-  }
-  const home = spec.home(config);
-  await mkdir(join(home, "tmp"), { recursive: true, mode: 0o700 });
-  const environment = spec.env(home);
-  let executable = spec.executable(config);
-  if (!executable) {
-    try {
-      executable = (
-        await run("/usr/bin/which", [spec.command], { env: environment })
-      ).stdout.trim();
-    } catch {
-      throw new Error(`${spec.cliLabel} is not installed or is not on PATH`);
-    }
-  }
+  const base = await (checks.pi ?? checkPiReadiness)(config.workspace);
+  const github = config.github ? `; ${await (checks.github ?? checkGithubReadiness)()}` : "";
+  if (!config.mcp) return base + github;
+  const provider = checks.mcpProvider ?? new McpContextProvider(config.mcp.config);
   try {
-    executable = realpathSync(executable);
-    await run(executable, ["--version"], { timeout: 10_000, env: environment });
-  } catch {
-    throw new Error(`${spec.cliLabel} could not be executed; verify ${spec.executableEnvVar}`);
+    const catalog = await provider.catalog();
+    return `${base}${github}; ${catalog.length} allowed MCP context tool${catalog.length === 1 ? "" : "s"} available`;
+  } finally {
+    if (!checks.mcpProvider) await provider.close();
   }
-  const requiresMcpBridge = Boolean(
-    config.agentCommandMode === "brokered" || config.mcp || config.github,
-  );
-  let systemPromptSupported = true;
-  if (config.instructions || requiresMcpBridge) {
-    let helpOutput: string | undefined;
-    try {
-      helpOutput = (
-        await run(executable, spec.helpArgs, {
-          timeout: 10_000,
-          env: environment,
-        })
-      ).stdout;
-    } catch {
-      helpOutput = undefined;
-    }
-    if (config.instructions) {
-      systemPromptSupported = helpOutput !== undefined && spec.supportsSystemPrompt(helpOutput);
-    }
-    if (requiresMcpBridge && (helpOutput === undefined || !spec.supportsMcpBridge(helpOutput))) {
-      throw new Error(spec.mcpBridgeUnsupportedMessage);
-    }
-  }
-  try {
-    await run(executable, spec.authArgs, { timeout: 10_000, env: environment });
-  } catch {
-    throw new Error(spec.missingAuthMessage(home));
-  }
-  try {
-    const profile = spec.sandboxProfile(config, home, executable);
-    await run(
-      "/usr/bin/sandbox-exec",
-      ["-f", writeProfile(home, profile), executable, "--version"],
-      {
-        timeout: 20_000,
-        cwd: config.workspace,
-        env: environment,
-      },
-    );
-  } catch {
-    throw new Error(spec.confinementErrorMessage);
-  }
-  return (
-    spec.readyMessage(config) + (systemPromptSupported ? "" : spec.systemPromptFallbackMessage)
-  );
-}
-
-const CODEX_READINESS: CliReadinessSpec = {
-  command: "codex",
-  cliLabel: "Codex CLI",
-  unsupportedPlatformMessage:
-    "Codex requires macOS Seatbelt sandboxing; this platform is unsupported",
-  readOnlyOnlyMessage: "Codex currently supports read-only mode only",
-  home: (config) => config.codexHome ?? defaultCodexHome(config.workspace),
-  executable: (config) => config.codexExecutable,
-  executableEnvVar: "WORK_AGENT_CODEX_EXECUTABLE",
-  env: codexProcessEnvironment,
-  helpArgs: ["exec", "--help"],
-  supportsSystemPrompt: codexSupportsSystemPrompt,
-  supportsMcpBridge: codexSupportsMcpBridge,
-  mcpBridgeUnsupportedMessage:
-    "Codex CLI does not support --config/-c overrides required for the internal MCP capability bridge",
-  authArgs: ["login", "status"],
-  missingAuthMessage: (home) =>
-    `Codex authentication is missing; run \`CODEX_HOME=${home} codex login\``,
-  sandboxProfile: (config, home, executable) =>
-    codexSandboxProfile(config.workspace, home, executable),
-  confinementErrorMessage:
-    "Codex process confinement is unavailable; macOS Seatbelt must be enabled",
-  readyMessage: () => "Codex CLI authentication and read-only process confinement are available",
-  systemPromptFallbackMessage:
-    "; this CLI lacks developer instruction support, so instructions will be prefixed to prompts",
-};
-
-const CLAUDE_READINESS: CliReadinessSpec = {
-  command: "claude",
-  cliLabel: "Claude Code CLI",
-  unsupportedPlatformMessage:
-    "Claude Code requires macOS Seatbelt sandboxing; this platform is unsupported",
-  home: (config) => config.claudeHome ?? defaultClaudeHome(config.workspace),
-  executable: (config) => config.claudeExecutable,
-  executableEnvVar: "WORK_AGENT_CLAUDE_EXECUTABLE",
-  env: claudeProcessEnvironment,
-  helpArgs: ["--help"],
-  supportsSystemPrompt: claudeSupportsSystemPrompt,
-  supportsMcpBridge: claudeSupportsMcpBridge,
-  mcpBridgeUnsupportedMessage:
-    "Claude Code CLI does not support --mcp-config and --strict-mcp-config required for the internal MCP capability bridge",
-  authArgs: ["auth", "status"],
-  missingAuthMessage: (home) =>
-    `Claude Code authentication is missing; run \`CLAUDE_CONFIG_DIR=${home} claude auth login\``,
-  sandboxProfile: (config, home, executable) =>
-    claudeSandboxProfile(config.workspace, home, executable, config.agentMode),
-  confinementErrorMessage:
-    "Claude process confinement is unavailable; macOS Seatbelt must be enabled",
-  readyMessage: (config) =>
-    `Claude Code authentication and ${config.agentMode} process confinement are available`,
-  systemPromptFallbackMessage:
-    "; this CLI lacks --append-system-prompt, so instructions will be prefixed to prompts",
-};
-
-export function checkCodexReadiness(
-  config: Config,
-  dependencies: CliReadinessDependencies = {},
-): Promise<string> {
-  return checkCliReadiness(CODEX_READINESS, config, dependencies);
-}
-
-export function checkClaudeReadiness(
-  config: Config,
-  dependencies: CliReadinessDependencies = {},
-): Promise<string> {
-  return checkCliReadiness(CLAUDE_READINESS, config, dependencies);
 }
 
 export async function checkPiReadiness(workspace: string): Promise<string> {
@@ -663,31 +475,25 @@ export async function runDoctor(
     );
   }
 
-  const backend = BACKENDS[config.agentBackend];
   try {
     await checkSessionPath(config);
-    diagnostic(
-      diagnostics,
-      "pass",
-      "Session storage",
-      `${backend.label} session storage is writable`,
-    );
+    diagnostic(diagnostics, "pass", "Session storage", "Pi session storage is writable");
   } catch {
     diagnostic(
       diagnostics,
       "fail",
       "Session storage",
-      `${backend.storageSetting} must be a creatable, writable directory`,
+      "WORK_AGENT_SESSION_DIR must be a creatable, writable directory",
     );
   }
 
-  const storePath = backendStorePath(config);
-  if (storePath && isConversationStoreCorrupt(storePath)) {
+  const storePath = conversationStorePath(config);
+  if (isConversationStoreCorrupt(storePath)) {
     diagnostic(
       diagnostics,
       "fail",
       "Session storage",
-      `${backend.label} conversation store at ${storePath} is unreadable; restore it from backup or let the service quarantine it and start fresh`,
+      `Pi conversation store at ${storePath} is unreadable; restore it from backup or let the service quarantine it and start fresh`,
     );
   }
 
@@ -821,30 +627,25 @@ export async function runDoctor(
     }
   }
 
-  if (config.agentBackend === "pi") {
-    diagnostic(
-      diagnostics,
-      "pass",
-      "Pi resources",
-      `Agent directory: ${getAgentDir()}. ${PI_RESOURCE_POLICY_DESCRIPTION}; brokered commands are ${config.agentCommandMode}`,
-    );
-  }
+  diagnostic(
+    diagnostics,
+    "pass",
+    "Pi resources",
+    `Agent directory: ${getAgentDir()}. ${PI_RESOURCE_POLICY_DESCRIPTION}; brokered commands are ${config.agentCommandMode}`,
+  );
 
-  const readinessCheck = `${backend.label} readiness`;
   try {
-    const message = await backend.checkReady(config, {
-      pi: dependencies.piReady ?? checkPiReadiness,
-      codex: dependencies.codexReady ?? checkCodexReadiness,
-      claude: dependencies.claudeReady ?? checkClaudeReadiness,
-      github: dependencies.githubReady ?? checkGithubReadiness,
+    const message = await checkBackendReadiness(config, {
+      pi: dependencies.piReady,
+      github: dependencies.githubReady,
     });
-    diagnostic(diagnostics, "pass", readinessCheck, message);
+    diagnostic(diagnostics, "pass", "Pi readiness", message);
   } catch (error) {
     diagnostic(
       diagnostics,
       "fail",
-      readinessCheck,
-      error instanceof Error ? error.message : `${readinessCheck} could not be checked`,
+      "Pi readiness",
+      error instanceof Error ? error.message : "Pi readiness could not be checked",
     );
   }
 

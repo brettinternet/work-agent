@@ -1,13 +1,52 @@
-import { execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { formatSize, truncateHead } from "@earendil-works/pi-coding-agent";
-import { signalProcessTree, terminateProcessTree } from "./cli-process.ts";
 import { gitSeatbeltProfile } from "./seatbelt.ts";
 
 export const COMMAND_TIMEOUT_MS = 10_000;
 export const MAX_CAPTURE_BYTES = 1024 * 1024;
 const FORCE_KILL_DELAY_MS = 1_000;
+
+/**
+ * Signals the child's entire process group when spawned with `detached: true` on POSIX,
+ * falling back to signaling the direct child handle for mocks or exited groups.
+ */
+function signalProcessTree(
+  child: Pick<ChildProcess, "pid" | "kill">,
+  signal: NodeJS.Signals,
+): void {
+  if (typeof child.pid === "number" && child.pid > 0 && process.platform !== "win32") {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ESRCH" && code !== "EPERM") throw error;
+    }
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    // Ignore errors when the process has already exited.
+  }
+}
+
+/**
+ * Sends SIGTERM to a child's process group and escalates to SIGKILL after `forceKillDelayMs`.
+ * Returns an idempotent cleanup callback that cancels the pending SIGKILL timer.
+ */
+function terminateProcessTree(
+  child: Pick<ChildProcess, "pid" | "kill" | "once">,
+  forceKillDelayMs = FORCE_KILL_DELAY_MS,
+): () => void {
+  signalProcessTree(child, "SIGTERM");
+  const forceKillTimer = setTimeout(() => signalProcessTree(child, "SIGKILL"), forceKillDelayMs);
+  forceKillTimer.unref();
+  const clear = () => clearTimeout(forceKillTimer);
+  child.once("close", clear);
+  return clear;
+}
 
 const TRUSTED_DARWIN_GIT_PREFIXES = [
   "/Applications/Xcode",

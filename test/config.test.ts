@@ -23,12 +23,6 @@ describe("loadConfig", () => {
     expect(() =>
       loadConfig({ ...env, WORK_AGENT_GITHUB_REPOS: "work-org/repo,../private" }),
     ).toThrow("explicit org/repo");
-    expect(loadConfig({ ...env, WORK_AGENT_BACKEND: "claude" }).github).toEqual({
-      repos: ["work-org/repo", "work-org/other"],
-    });
-    expect(loadConfig({ ...env, WORK_AGENT_BACKEND: "codex" }).github).toEqual({
-      repos: ["work-org/repo", "work-org/other"],
-    });
     expect(() => loadConfig({ ...env, GH_CONFIG_DIR: workspace })).toThrow(
       "GH_CONFIG_DIR must be outside WORK_AGENT_CWD",
     );
@@ -45,10 +39,6 @@ describe("loadConfig", () => {
       agentCommandMode: "off",
       enableRepoFun: false,
       instructions: undefined,
-      codexExecutable: undefined,
-      codexHome: undefined,
-      claudeExecutable: undefined,
-      claudeHome: undefined,
       mcp: undefined,
       github: undefined,
       queueLimits: {
@@ -144,32 +134,12 @@ describe("loadConfig", () => {
     });
   });
 
-  test("loads Claude-specific settings and permits read-write mode", () => {
-    const config = loadConfig({
-      ...valid,
-      WORK_AGENT_BACKEND: "claude",
-      WORK_AGENT_MODE: "read-write",
-      WORK_AGENT_CLAUDE_EXECUTABLE: "/usr/local/bin/claude",
-      WORK_AGENT_CLAUDE_HOME: "/tmp/work-agent-claude",
-    });
-
-    expect(config.agentBackend).toBe("claude");
-    expect(config.agentMode).toBe("read-write");
-    expect(config.claudeExecutable).toBe("/usr/local/bin/claude");
-    expect(config.claudeHome).toBe("/tmp/work-agent-claude");
-  });
-
-  test("loads Codex-specific settings", () => {
-    const config = loadConfig({
-      ...valid,
-      WORK_AGENT_BACKEND: "codex",
-      WORK_AGENT_CODEX_EXECUTABLE: "/usr/local/bin/codex",
-      WORK_AGENT_CODEX_HOME: "/tmp/work-agent-codex",
-    });
-
-    expect(config.agentBackend).toBe("codex");
-    expect(config.codexExecutable).toBe("/usr/local/bin/codex");
-    expect(config.codexHome).toBe("/tmp/work-agent-codex");
+  test("rejects retired Claude and Codex CLI backends with a clear migration error", () => {
+    for (const retired of ["claude", "codex"] as const) {
+      expect(() => loadConfig({ ...valid, WORK_AGENT_BACKEND: retired })).toThrow(
+        `WORK_AGENT_BACKEND=${retired} has been retired; use WORK_AGENT_BACKEND=pi`,
+      );
+    }
   });
 
   test("rejects operator IDs outside the allowlist", () => {
@@ -312,47 +282,18 @@ describe("loadConfig", () => {
       "SLACK_ALLOWED_USER_IDS",
     );
     expect(() => loadConfig({ ...valid, WORK_AGENT_BACKEND: "other" })).toThrow(
-      "WORK_AGENT_BACKEND",
-    );
-    expect(() => loadConfig({ ...valid, WORK_AGENT_CLAUDE_HOME: ".claude" })).toThrow(
-      "WORK_AGENT_CLAUDE_HOME",
-    );
-    expect(() => loadConfig({ ...valid, WORK_AGENT_CLAUDE_EXECUTABLE: "claude" })).toThrow(
-      "WORK_AGENT_CLAUDE_EXECUTABLE",
+      "WORK_AGENT_BACKEND must be pi",
     );
     expect(() => loadConfig({ ...valid, WORK_AGENT_MODE: "write" })).toThrow("WORK_AGENT_MODE");
     expect(() => loadConfig({ ...valid, WORK_AGENT_COMMAND_MODE: "shell" })).toThrow(
       "WORK_AGENT_COMMAND_MODE",
     );
-    expect(
-      loadConfig({
-        ...valid,
-        WORK_AGENT_BACKEND: "claude",
-        WORK_AGENT_COMMAND_MODE: "brokered",
-      }).agentCommandMode,
-    ).toBe("brokered");
-    expect(
-      loadConfig({
-        ...valid,
-        WORK_AGENT_BACKEND: "codex",
-        WORK_AGENT_COMMAND_MODE: "brokered",
-      }).agentCommandMode,
-    ).toBe("brokered");
     expect(() => loadConfig({ ...valid, WORK_AGENT_MCP_CONFIG_FILE: "mcp.json" })).toThrow(
       "WORK_AGENT_MCP_CONFIG_FILE must be an absolute path",
     );
-    expect(() =>
-      loadConfig({ ...valid, WORK_AGENT_BACKEND: "codex", WORK_AGENT_MODE: "read-write" }),
-    ).toThrow("supports only");
     expect(() => loadConfig({ ...valid, WORK_AGENT_CWD: "." })).toThrow("absolute path");
     expect(() => loadConfig({ ...valid, WORK_AGENT_SESSION_DIR: ".sessions" })).toThrow(
       "WORK_AGENT_SESSION_DIR",
-    );
-    expect(() => loadConfig({ ...valid, WORK_AGENT_CODEX_HOME: ".codex" })).toThrow(
-      "WORK_AGENT_CODEX_HOME",
-    );
-    expect(() => loadConfig({ ...valid, WORK_AGENT_CODEX_EXECUTABLE: "codex" })).toThrow(
-      "WORK_AGENT_CODEX_EXECUTABLE",
     );
     expect(() => loadConfig({ ...valid, WORK_AGENT_SOCKET_PATH: "control.sock" })).toThrow(
       "WORK_AGENT_SOCKET_PATH",

@@ -32,8 +32,6 @@ function config(): Config {
     agentMode: "read-only",
     agentCommandMode: "off",
     instructions: undefined,
-    codexExecutable: undefined,
-    codexHome: undefined,
     queueLimits: {
       timeoutMs: 300_000,
       queueWaitMs: 600_000,
@@ -403,48 +401,6 @@ describe("application startup", () => {
     expect(stages).toEqual(["health_server", "local_control", "slack", "backend", "local_control"]);
     expect(slackStop).toHaveBeenCalledTimes(1);
     expect(agent.dispose).toHaveBeenCalledTimes(1);
-  });
-
-  test("uses Codex readiness without checking Pi", async () => {
-    const createBackend = mock(() => backend());
-    const piReady = mock(async () => "Pi ready");
-    const codexReady = mock(async () => "Codex ready");
-    const application = await startApplication(
-      { ...config(), agentBackend: "codex" },
-      {
-        piReady,
-        codexReady,
-        createBackend,
-        createSlackAgent: () => ({ start: async () => {}, stop: async () => {} }),
-      },
-    );
-
-    expect(codexReady).toHaveBeenCalledTimes(1);
-    expect(piReady).not.toHaveBeenCalled();
-    expect(createBackend).toHaveBeenCalledTimes(1);
-    await application.stop();
-  });
-
-  test("uses Claude readiness without checking Pi or Codex", async () => {
-    const createBackend = mock(() => backend());
-    const piReady = mock(async () => "Pi ready");
-    const codexReady = mock(async () => "Codex ready");
-    const claudeReady = mock(async () => "Claude ready");
-    const application = await startApplication(
-      { ...config(), agentBackend: "claude" },
-      {
-        piReady,
-        codexReady,
-        claudeReady,
-        createBackend,
-        createSlackAgent: () => ({ start: async () => {}, stop: async () => {} }),
-      },
-    );
-
-    expect(claudeReady).toHaveBeenCalledTimes(1);
-    expect(piReady).not.toHaveBeenCalled();
-    expect(codexReady).not.toHaveBeenCalled();
-    await application.stop();
   });
 
   test("fails closed before creating runtime resources when WORK_AGENT_CWD overlaps credentials or state", async () => {

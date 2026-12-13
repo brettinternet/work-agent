@@ -1,9 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  claudeSensitiveReadPermissions,
-  isSensitiveRelativePath,
-  sensitiveSeatbeltRegex,
-} from "../src/sensitive-paths.ts";
+import { isSensitiveRelativePath, sensitivePathGlobs } from "../src/sensitive-paths.ts";
 
 const sensitivePaths = [
   ".env",
@@ -109,22 +105,15 @@ const publicPaths = [
   "terraform.tfstate.example.ts",
 ];
 
-function claudeDenies(path: string): boolean {
-  return claudeSensitiveReadPermissions().some((permission) => {
-    const glob = /^Read\((.*)\)$/.exec(permission)?.[1];
-    return glob ? new Bun.Glob(glob).match(path) : false;
-  });
+function globDenies(path: string): boolean {
+  return sensitivePathGlobs().some((glob) => new Bun.Glob(glob).match(path));
 }
 
 describe("shared sensitive path rules", () => {
   test.each([...sensitivePaths, ...publicPaths])("all formatters agree for %s", (path) => {
     const expected = sensitivePaths.includes(path);
-    const seatbeltDenies = new RegExp(sensitiveSeatbeltRegex("/workspace")).test(
-      `/workspace/${path}`,
-    );
 
     expect(isSensitiveRelativePath(path)).toBe(expected);
-    expect(seatbeltDenies).toBe(expected);
-    expect(claudeDenies(path)).toBe(expected);
+    expect(globDenies(path)).toBe(expected);
   });
 });

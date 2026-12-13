@@ -92,21 +92,6 @@ export function isSensitiveRelativePath(path: string): boolean {
   });
 }
 
-function escapedRegex(value: string): string {
-  return value.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
-}
-
-function caseInsensitiveRegex(value: string): string {
-  return [...value]
-    .map((character) => {
-      if (/[a-zA-Z]/.test(character)) {
-        return `[${character.toLowerCase()}${character.toUpperCase()}]`;
-      }
-      return escapedRegex(character);
-    })
-    .join("");
-}
-
 function caseInsensitiveGlob(value: string): string {
   return [...value]
     .map((character) => {
@@ -116,44 +101,6 @@ function caseInsensitiveGlob(value: string): string {
       return character;
     })
     .join("");
-}
-
-function sensitiveRuleRegexes(): string[] {
-  return SENSITIVE_PATH_RULES.map((rule) => {
-    switch (rule.kind) {
-      case "directory":
-        return `(.*/)?${caseInsensitiveRegex(rule.path)}(/|$)`;
-      case "basename":
-        return `(.*/)?${caseInsensitiveRegex(rule.name)}$`;
-      case "path-suffix":
-        return `(.*/)?${caseInsensitiveRegex(rule.path)}$`;
-      case "basename-prefix":
-        // `[^/]*` keeps the suffix inside one path segment so a directory such
-        // as `.env.d/` is not denied when the structured predicate allows it.
-        return `(.*/)?${caseInsensitiveRegex(rule.prefix)}(\\.[^/]*)?$`;
-      case "extension":
-        return `(.*/)?[^/]*${caseInsensitiveRegex(rule.extension)}$`;
-      default: {
-        const exhaustive: never = rule;
-        return exhaustive;
-      }
-    }
-  });
-}
-
-/** Seatbelt regex fragment rooted at the configured workspace. */
-export function sensitiveSeatbeltRegex(workspace: string): string {
-  const root = escapedRegex(workspace);
-  return `${root}/(${sensitiveRuleRegexes().join("|")})`;
-}
-
-/**
- * Per-rule Seatbelt regexes rooted at the configured workspace. Splitting keeps
- * each SBPL string literal well below `sandbox-exec`'s parser buffer limit.
- */
-export function sensitiveSeatbeltRegexes(workspace: string): string[] {
-  const root = escapedRegex(workspace);
-  return sensitiveRuleRegexes().map((pattern) => `^${root}/${pattern}`);
 }
 
 function rootAndNested(path: string): string[] {
@@ -211,9 +158,4 @@ export function sensitivePathGlobs(searchRelativePath?: string): string[] {
   }
 
   return [...new Set(globs)];
-}
-
-/** Claude Code Read permission globs for the shared sensitive path table. */
-export function claudeSensitiveReadPermissions(): string[] {
-  return sensitivePathGlobs().map((glob) => `Read(${glob})`);
 }

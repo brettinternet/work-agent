@@ -6,12 +6,10 @@ Your local coding agent, answering in Slack with context from your codebase. It 
     <img width="496" src="./docs/profile.png" alt="slack profile of agent" style="padding:0.25rem" />
 </p>
 
-| Deployment                | Backends          |
-| ------------------------- | ----------------- |
-| macOS (LaunchAgent + Hum) | Pi, Codex, Claude |
-| Linux container (GHCR)    | Pi                |
-
-Codex and Claude are macOS-only because they are confined with Seatbelt.
+| Deployment                | Backend |
+| ------------------------- | ------- |
+| macOS (LaunchAgent + Hum) | Pi      |
+| Linux container (GHCR)    | Pi      |
 
 ## Quick start
 
@@ -39,64 +37,18 @@ hum up                 # hum status | hum logs agent | hum down
 
 All settings are in [`.env.example`](.env.example). Run `task doctor` after any change.
 
-## Backends
+## Backend
 
-### Pi (default)
-
-```dotenv
-WORK_AGENT_BACKEND=pi
-```
+Work Agent runs Pi in-process (`WORK_AGENT_BACKEND=pi`, the default and only supported backend).
 
 Model settings, `models.json`, and `auth.json` come from the Pi agent directory shown by `task doctor`. Its extensions, skills, and prompt templates are not loaded. Tools are limited by `WORK_AGENT_MODE` and `WORK_AGENT_COMMAND_MODE`, checked again on every call.
 
-Pi runs in-process with direct tool extensions. Claude and Codex get the same request-scoped bot tools (thread history, DMs, schedules, watches, GitHub PRs, brokered commands, and MCP context) through an ephemeral, turn-scoped internal MCP capability bridge without receiving raw service credentials or `control.sock` access.
+| Mode       | Tools                                                    |
+| ---------- | -------------------------------------------------------- |
+| read-only  | `read`, `grep`, `find`, `ls`                             |
+| read-write | adds `edit`, `write` (one active conversation at a time) |
 
-### Codex
-
-```sh
-mise use -g codex@latest
-export CODEX_HOME="$HOME/Library/Application Support/work-agent/codex"
-mkdir -p "$CODEX_HOME" && codex login
-```
-
-```dotenv
-WORK_AGENT_BACKEND=codex
-WORK_AGENT_MODE=read-only          # read-write is unsupported
-WORK_AGENT_CODEX_HOME=/Users/you/Library/Application Support/work-agent/codex
-WORK_AGENT_CODEX_EXECUTABLE=/abs/codex   # only if codex isn't on the LaunchAgent PATH
-```
-
-Threads persist under `WORK_AGENT_CODEX_HOME`, so Slack and `work-agent attach` resume across restarts.
-
-### Claude
-
-```sh
-export CLAUDE_CONFIG_DIR="$HOME/Library/Application Support/work-agent/claude"
-mkdir -p "$CLAUDE_CONFIG_DIR" && claude auth login
-```
-
-```dotenv
-WORK_AGENT_BACKEND=claude
-# optional: WORK_AGENT_CLAUDE_HOME, WORK_AGENT_CLAUDE_EXECUTABLE
-```
-
-| Mode       | Tools                                          |
-| ---------- | ---------------------------------------------- |
-| read-only  | `Read`, `Glob`, `Grep`                         |
-| read-write | adds `Edit`, `Write` (one active conversation) |
-
-Runs `claude -p --output-format stream-json` with its own config dir, inherited settings ignored, and no permission prompts. Bash, web, and shell tools are denied. Sessions resume after the first successful reply.
-
-### Comparison
-
-|                                            | Pi  | Codex | Claude |
-| ------------------------------------------ | --- | ----- | ------ |
-| Read-write mode                            | Yes | No    | Yes    |
-| Text attachments                           | Yes | Yes   | Yes    |
-| Image attachments                          | Yes | No    | No     |
-| Linux container                            | Yes | No    | No     |
-| Thread history, DMs, schedules, watches    | Yes | Yes   | Yes    |
-| Brokered commands, GitHub PRs, MCP context | Yes | Yes   | Yes    |
+Pi supports text and image attachments, runs on macOS and Linux containers, and exposes request-scoped bot tools (thread history, DMs, schedules, watches, GitHub PRs, brokered commands, and MCP context) directly in-process.
 
 ## Using it in Slack
 
@@ -131,7 +83,7 @@ Acknowledgements, side chatter, and messages addressed to others are ignored.
 
 **Catch-up.** After downtime the bot answers missed DMs, mentions, and thread requests from the last 24 hours (up to 10 messages from 25 conversations), skipping anything already answered. The first launch answers nothing old.
 
-**Extras.** Asks like these work across Pi, Claude, and Codex:
+**Extras.** Asks like these work in Slack:
 
 ```text
 @bot catch me up on this thread
@@ -252,9 +204,9 @@ WORK_AGENT_INSTRUCTIONS="Be concise; don't narrate tool use."
 # or WORK_AGENT_INSTRUCTIONS_FILE=/abs/instructions.md
 ```
 
-These are added to Pi's system prompt, Claude's `--append-system-prompt`, or Codex's `developer_instructions`. The repo's `AGENTS.md` still applies. Restart after changing them.
+These are added to Pi's system prompt. The repo's `AGENTS.md` still applies. Restart after changing them.
 
-## Brokered commands (Pi)
+## Brokered commands
 
 ```dotenv
 WORK_AGENT_COMMAND_MODE=brokered
@@ -280,7 +232,7 @@ work-agent identities link U012ABC brett@company.com --global
 
 Project mappings in `.work-agent/identities.yaml` override global ones in `~/.config/work-agent/identities.yaml`.
 
-## MCP context (Pi)
+## MCP context
 
 Expose an allowlisted set of tools from Streamable HTTP MCP servers. The config is read from the first operator-owned path that exists (always outside `WORK_AGENT_CWD`):
 
@@ -356,7 +308,7 @@ Responses include uptime, queue counts, and connection state, but no prompts, ID
 
 ## Linux container
 
-Image: `ghcr.io/brettinternet/work-agent` (`main`, `sha-…`, `v*`; amd64 and arm64). Pi only.
+Image: `ghcr.io/brettinternet/work-agent` (`main`, `sha-…`, `v*`; amd64 and arm64).
 
 ```sh
 export SLACK_BOT_TOKEN=xoxb-... SLACK_APP_TOKEN=xapp-... SLACK_ALLOWED_USER_IDS=U0123
@@ -420,19 +372,13 @@ WATCHDOG_HEALTHCHECK_UUID=<check-uuid>
 
 ### Backup
 
-Stop the service first. Back up the session directory (plus `<home>.service/conversations.json` for Codex/Claude) and the durable state files beside the socket (`schedules.json`, `automations.json`, `abuse-state.json`, `slack-catch-up.json`, `slack-denials.json`, `slack-thread-replies.json`; on Linux with `XDG_RUNTIME_DIR`: `~/.local/state/work-agent/`).
+Stop the service first. Back up the session directory (`WORK_AGENT_SESSION_DIR`) and the durable state files beside the socket (`schedules.json`, `automations.json`, `abuse-state.json`, `slack-catch-up.json`, `slack-denials.json`, `slack-thread-replies.json`; on Linux with `XDG_RUNTIME_DIR`: `~/.local/state/work-agent/`).
 
 ```sh
 tar -C "$HOME/Library/Application Support/work-agent" -czf "sessions-$(date +%Y%m%d).tgz" sessions
 ```
 
-| Backend | Sessions                 | Offline resume (service stopped)                |
-| ------- | ------------------------ | ----------------------------------------------- |
-| Pi      | `WORK_AGENT_SESSION_DIR` | `pi --session <file>` (on a copy)               |
-| Codex   | `WORK_AGENT_CODEX_HOME`  | `CODEX_HOME=<home> codex resume <thread-id>`    |
-| Claude  | `WORK_AGENT_CLAUDE_HOME` | `CLAUDE_CONFIG_DIR=<home> claude --resume <id>` |
-
-Never merge session directories or run two instances against one.
+To inspect or resume a session offline while the service is stopped, run `pi --session <file>` on a copy. Never merge session directories or run two instances against one.
 
 ### Smoke test
 
@@ -451,9 +397,7 @@ Never merge session directories or run two instances against one.
 | Repo `.pi/`   | Cannot inject extensions, settings, or prompts                                                            |
 | Socket        | `0600` in a `0700` dir, no TCP; any same-user process is the operator                                     |
 
-Path blocking isn't secret detection, so use a checkout without secrets. User-level Pi extensions, skills, and prompt templates in `~/.pi/agent` are not loaded (`noExtensions: true`); only the service's built-in tool extensions run.
-
-Codex and Claude also run under Seatbelt. They can read only the workspace, their install root, and their session home, and can write only to the session home (Claude also writes to `/tmp/claude-<uid>`, `/tmp/cc-socks`, and the workspace in read-write mode). Commands get no service environment. Codex's `auth.json` is readable by Codex but not by commands it runs.
+Path blocking isn't secret detection, so use a checkout without secrets. User-level Pi extensions, skills, and prompt templates in `~/.pi/agent` are not loaded (`noExtensions: true`); only the service's built-in tool extensions run. On macOS, brokered Git commands also run under a read-only, no-network Seatbelt profile confined to the target repository.
 
 ## Development
 
@@ -464,6 +408,6 @@ task test
 task fix      # format + safe lint fixes
 ```
 
-To add a backend, implement `AgentBackend` ([`src/agent.ts`](src/agent.ts)), register it in [`src/backend-table.ts`](src/backend-table.ts), and keep it narrow: conversation ID + prompt in, text out. Hum exposes processes to coding agents via [`.mcp.json`](.mcp.json).
+The Slack transport stays decoupled from the agent runtime behind `AgentBackend` ([`src/agent.ts`](src/agent.ts)): conversation ID + prompt in, text out. Hum exposes processes to coding agents via [`.mcp.json`](.mcp.json).
 
 `package.json` patches `@slack/socket-mode` to import `undici-real` because Bun 1.4.5's built-in `undici` shim ignores custom `Agent({ connect })` dispatchers on `WebSocket`, preventing `SlackWebSocket` from capturing and force-destroying stalled peer sockets during cleanup. Remove `patches/@slack%2Fsocket-mode@3.2.0.patch` and `undici-real` once Bun honors `WebSocket` `{ dispatcher }` `connect` hooks (tracked in [`test/config-documents.test.ts`](test/config-documents.test.ts)).
