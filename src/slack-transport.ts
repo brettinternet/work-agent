@@ -77,6 +77,8 @@ export interface InboundSlackMessage {
   files: readonly SlackFileReference[];
   /** From Slack's channel type; unknown conversations are treated as shared. */
   directMessage: boolean;
+  /** True when the message arrived in a configured dedicated bot channel. */
+  dedicatedChannel?: boolean;
   clientMessageId?: string;
   pendingAnswer?: boolean;
   /** Per-turn budget selected by the abuse gate. */

@@ -60,13 +60,14 @@ laptop: check the failing test
 
 | Situation                             | Needs a mention?          |
 | ------------------------------------- | ------------------------- |
-| Channel, new conversation             | Yes (`@bot`)              |
+| Shared channel, new conversation      | Yes (`@bot`)              |
+| Dedicated channel, top-level prompt   | No (starts a new thread)  |
 | DM                                    | No                        |
 | Bot thread, last inviter, within 24h  | No, for clear requests    |
 | Answering the bot's question          | No, for the person asked  |
 | Anyone else, or thread older than 24h | Yes (`@bot` or `laptop:`) |
 
-Acknowledgements, side chatter, and messages addressed to others are ignored.
+Acknowledgements, side chatter, and messages addressed to others are ignored. Set `SLACK_DEDICATED_CHANNEL_IDS` to a comma-separated list of immutable Slack channel IDs (`C…` or `G…`) for dedicated bot channels; top-level posts start isolated threads without `@bot`, replies from another allowed user in someone else's thread require a question, clear request, file, or explicit address, and sidebars starting with `//`, `fyi:`, `(fyi)`, `@person`, or `no reply needed` are skipped. `task doctor` verifies bot membership for each configured dedicated channel.
 
 | Command              | Effect                                 |
 | -------------------- | -------------------------------------- |
@@ -79,9 +80,9 @@ Acknowledgements, side chatter, and messages addressed to others are ignored.
 
 **Abuse protection.** Before any file download, queue slot, or session is used, the bot rejects repeated near-identical requests, obvious spam (noise, link or mention floods, repeated text, mass messaging), and unauthorized high-budget work. A rejection is explained once per conversation for ten minutes, then gets an `:x:` reaction. Repeated rejections start a temporary cooldown; cooled-down and blocked users get one notice, then silence. `!cancel` always works. See [Abuse controls and budgets](#abuse-controls-and-budgets).
 
-**Replies.** Admitted requests get a temporary `:eyes:` reaction while in progress, removed when the turn finishes. In channels, one message of up to 1,000 characters, aiming for 50–100 words. Longer answers become a summary plus `full-response.md` attached (needs `files:write`; `task doctor` warns if it is missing). Long local operator replies posted to a channel are attached the same way. DMs split into up to three messages. Turns automatically receive a compact local-time header on the first message, local date rollover, or idle gaps of 15 minutes or more, and the agent can upload structured PNG charts (`bar`, `line`, `timeline`, `stats`) directly to the active thread when `files:write` is granted.
+**Replies.** Admitted requests get a temporary `:eyes:` reaction while in progress, removed when the turn finishes. In shared channels, one message of up to 1,000 characters, aiming for 50–100 words; dedicated channels allow up to 2,500 characters inline with host framing. Longer answers become a summary plus `full-response.md` attached (needs `files:write`; `task doctor` warns if it is missing). Long local operator replies posted to a channel are attached the same way. DMs split into up to three messages. Turns automatically receive a compact local-time header on the first message, local date rollover, or idle gaps of 15 minutes or more, and the agent can upload structured PNG charts (`bar`, `line`, `timeline`, `stats`) directly to the active thread when `files:write` is granted.
 
-**Catch-up.** After downtime the bot answers missed DMs, mentions, and thread requests from the last 24 hours (up to 10 messages from 25 conversations), skipping anything already answered. The first launch answers nothing old.
+**Catch-up.** After downtime the bot answers missed DMs, mentions, dedicated-channel prompts, and thread requests from the last 24 hours (up to 10 messages from 25 conversations, prioritizing DMs and dedicated channels ahead of generic channels), skipping anything already answered. The first launch answers nothing old, and enabling `SLACK_DEDICATED_CHANNEL_IDS` on an existing channel records a per-channel watermark in `app.sqlite` so pre-enable history is never backfilled.
 
 **Extras.** Asks like these work in Slack:
 

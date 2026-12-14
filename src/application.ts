@@ -424,6 +424,7 @@ export async function startApplication(
         appToken: config.slackAppToken,
         allowedUserIds: config.allowedUserIds,
         operatorUserIds: config.operatorUserIds,
+        dedicatedChannelIds: config.dedicatedChannelIds,
         agent,
         health,
         operatorLog: log,

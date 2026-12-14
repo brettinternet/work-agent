@@ -19,7 +19,12 @@ import {
 } from "../src/agent.ts";
 import { AutomationService } from "../src/automations.ts";
 import type { RequestLog, StructuredLog } from "../src/log.ts";
-import { CHANNEL_REPLY_GUIDANCE, SLACK_MESSAGE_LIMIT } from "../src/messages.ts";
+import {
+  CHANNEL_REPLY_GUIDANCE,
+  DEDICATED_CHANNEL_REPLY_GUIDANCE,
+  DEDICATED_CHANNEL_REPLY_LIMIT,
+  SLACK_MESSAGE_LIMIT,
+} from "../src/messages.ts";
 import { ScheduleService } from "../src/schedules.ts";
 import { migrateAppDatabase } from "../src/storage/app-db.ts";
 
@@ -3912,5 +3917,447 @@ describe("SlackAgent abuse gate", () => {
     // A budget abort is not forgotten, so resending the same request is a duplicate.
     await send("U_ALLOWED", "Investigate why the deploy pipeline is slow");
     expect(run).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("SlackAgent dedicated channel mode", () => {
+  test("starts a thread for top-level posts without @mention, deduplicates explicit mentions, and keeps thread_broadcast on the existing thread", async () => {
+    const run = mock(async (_request: { conversationId: string; prompt: string }) => "done");
+    const agent = new SlackAgent({
+      botToken: "xoxb-test",
+      appToken: "xapp-test",
+      allowedUserIds: new Set(["U_OWNER", "U_COWORKER"]),
+      dedicatedChannelIds: new Set(["C_DED"]),
+      agent: backend(run),
+      random: () => 1,
+    });
+    await agent.start();
+    const slack = client();
+
+    try {
+      // Top-level message without @bot starts an isolated thread (threadTs = event.ts)
+      await app.handlers.get("message")!({
+        body: { event_id: "E_DED_TOP" },
+        event: {
+          channel_type: "channel",
+          channel: "C_DED",
+          user: "U_OWNER",
+          text: "deploy pipeline looks stuck",
+          ts: "100.1",
+        },
+        client: slack,
+      });
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(run.mock.calls[0]![0]).toMatchObject({
+        conversationId: "C_DED:100.1",
+        requesterId: "U_OWNER",
+        prompt: `deploy pipeline looks stuck\n\n${DEDICATED_CHANNEL_REPLY_GUIDANCE}`,
+      });
+      expect(slack.chat.postMessage).toHaveBeenCalledWith({
+        channel: "C_DED",
+        thread_ts: "100.1",
+        text: "done",
+      });
+
+      // thread_broadcast stays on the existing thread without spawning a new thread
+      await app.handlers.get("message")!({
+        body: { event_id: "E_DED_BROADCAST" },
+        event: {
+          channel_type: "channel",
+          subtype: "thread_broadcast",
+          channel: "C_DED",
+          user: "U_OWNER",
+          text: "still stuck after retry",
+          ts: "100.2",
+          thread_ts: "100.1",
+        },
+        client: slack,
+      });
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(run.mock.calls[1]![0].conversationId).toBe("C_DED:100.1");
+
+      // Explicit @bot mention emits both app_mention and message; deduplicated to one run
+      await app.handlers.get("app_mention")!({
+        body: { event_id: "E_DED_MENTION_APP" },
+        event: {
+          channel: "C_DED",
+          user: "U_OWNER",
+          text: "<@U_BOT> check logs",
+          ts: "200.1",
+          client_msg_id: "CMID_DED_1",
+        },
+        client: slack,
+      });
+      await app.handlers.get("message")!({
+        body: { event_id: "E_DED_MENTION_MSG" },
+        event: {
+          channel_type: "channel",
+          channel: "C_DED",
+          user: "U_OWNER",
+          text: "<@U_BOT> check logs",
+          ts: "200.1",
+          client_msg_id: "CMID_DED_1",
+        },
+        client: slack,
+      });
+      expect(run).toHaveBeenCalledTimes(3);
+      expect(run.mock.calls[2]![0]).toMatchObject({
+        conversationId: "C_DED:200.1",
+        prompt: `check logs\n\n${DEDICATED_CHANNEL_REPLY_GUIDANCE}`,
+      });
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  test("applies opt-out blocklist, hybrid non-owner thread gating, and keeps unauthorized non-mention messages silent", async () => {
+    const run = mock(async () => "ok");
+    const agent = new SlackAgent({
+      botToken: "xoxb-test",
+      appToken: "xapp-test",
+      allowedUserIds: new Set(["U_OWNER", "U_COWORKER"]),
+      dedicatedChannelIds: new Set(["C_DED"]),
+      agent: backend(run),
+      random: () => 1,
+    });
+    await agent.start();
+    const slack = client();
+
+    try {
+      // Skipped opt-out messages at top-level
+      for (const [index, text] of [
+        "// sidebar for humans",
+        "fyi: deploying soon",
+        "Thanks!",
+        ":thumbsup:",
+        "<@U_COWORKER> can you review?",
+        "No reply needed, just noting.",
+      ].entries()) {
+        await app.handlers.get("message")!({
+          body: { event_id: `E_DED_SKIP_${index}` },
+          event: {
+            channel_type: "channel",
+            channel: "C_DED",
+            user: "U_OWNER",
+            text,
+            ts: `300.${index}`,
+          },
+          client: slack,
+        });
+      }
+      expect(run).toHaveBeenCalledTimes(0);
+
+      // Owner starts thread
+      await app.handlers.get("message")!({
+        body: { event_id: "E_DED_THREAD_START" },
+        event: {
+          channel_type: "channel",
+          channel: "C_DED",
+          user: "U_OWNER",
+          text: "investigating flaky test",
+          ts: "400.1",
+        },
+        client: slack,
+      });
+      expect(run).toHaveBeenCalledTimes(1);
+
+      // Non-owner plain observation in owner's thread is skipped
+      await app.handlers.get("message")!({
+        body: { event_id: "E_DED_NON_OWNER_OBS" },
+        event: {
+          channel_type: "channel",
+          channel: "C_DED",
+          user: "U_COWORKER",
+          text: "I saw that earlier too",
+          ts: "400.2",
+          thread_ts: "400.1",
+        },
+        client: slack,
+      });
+      expect(run).toHaveBeenCalledTimes(1);
+
+      // Non-owner question in owner's thread responds
+      await app.handlers.get("message")!({
+        body: { event_id: "E_DED_NON_OWNER_Q" },
+        event: {
+          channel_type: "channel",
+          channel: "C_DED",
+          user: "U_COWORKER",
+          text: "Which commit introduced it?",
+          ts: "400.3",
+          thread_ts: "400.1",
+        },
+        client: slack,
+      });
+      expect(run).toHaveBeenCalledTimes(2);
+
+      // Unauthorized user non-mention message stays silent
+      const postsBefore = slack.chat.postMessage.mock.calls.length;
+      await app.handlers.get("message")!({
+        body: { event_id: "E_DED_UNAUTH_MSG" },
+        event: {
+          channel_type: "channel",
+          channel: "C_DED",
+          user: "U_OUTSIDER",
+          text: "hello bot",
+          ts: "500.1",
+        },
+        client: slack,
+      });
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(slack.chat.postMessage.mock.calls.length).toBe(postsBefore);
+
+      // Unauthorized explicit @bot mention via app_mention is denied
+      await app.handlers.get("app_mention")!({
+        body: { event_id: "E_DED_UNAUTH_MENTION" },
+        event: {
+          channel: "C_DED",
+          user: "U_OUTSIDER",
+          text: "<@U_BOT> hello",
+          ts: "500.2",
+        },
+        client: slack,
+      });
+      expect(slack.chat.postMessage).toHaveBeenLastCalledWith({
+        channel: "C_DED",
+        thread_ts: "500.2",
+        text: "You are not authorized to use this agent.",
+      });
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  test("allows inline replies up to 2,500 chars and summarizes + attaches full-response.md above 2,500 chars", async () => {
+    const medium = "m".repeat(2_000);
+    const huge = "h".repeat(DEDICATED_CHANNEL_REPLY_LIMIT + 500);
+    let replyText = medium;
+    const run = mock(async () => replyText);
+    const summarize = mock(async (_prompt: string) => "Concise dedicated summary.");
+    const agent = new SlackAgent({
+      botToken: "xoxb-test",
+      appToken: "xapp-test",
+      allowedUserIds: new Set(["U_OWNER"]),
+      dedicatedChannelIds: new Set(["C_DED"]),
+      agent: { ...backend(run), summarize },
+      random: () => 1,
+    });
+    await agent.start();
+    const slack = client();
+
+    try {
+      await app.handlers.get("message")!({
+        body: { event_id: "E_DED_INLINE" },
+        event: {
+          channel_type: "channel",
+          channel: "C_DED",
+          user: "U_OWNER",
+          text: "give medium details",
+          ts: "600.1",
+        },
+        client: slack,
+      });
+      expect(summarize).not.toHaveBeenCalled();
+      expect(slack.files.uploadV2).not.toHaveBeenCalled();
+      expect(slack.chat.postMessage).toHaveBeenCalledWith({
+        channel: "C_DED",
+        thread_ts: "600.1",
+        text: medium,
+      });
+
+      replyText = huge;
+      await app.handlers.get("message")!({
+        body: { event_id: "E_DED_OVERFLOW" },
+        event: {
+          channel_type: "channel",
+          channel: "C_DED",
+          user: "U_OWNER",
+          text: "give huge details",
+          ts: "600.2",
+        },
+        client: slack,
+      });
+      expect(summarize).toHaveBeenCalledTimes(1);
+      expect(summarize.mock.calls[0]![0]).toContain("dedicated Slack channel");
+      expect(slack.files.uploadV2).toHaveBeenCalledWith({
+        channel_id: "C_DED",
+        thread_ts: "600.2",
+        initial_comment: "Concise dedicated summary.",
+        content: huge,
+        filename: "full-response.md",
+        title: "Full response",
+      });
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  test("catch-up enforces first-enable watermark, handles missed dedicated messages without @mention, and prioritizes dedicated channels", async () => {
+    let now = 1_710_000_000_000;
+    const db = seededCatchUpDb(now - 120_000);
+    const run = mock(async (_request: { conversationId: string; prompt: string }) => "caught up");
+
+    // First start with C_DED newly enabled at `now`: records watermark = `now`, never backfills pre-enable messages.
+    const firstAgent = new SlackAgent({
+      botToken: "xoxb-test",
+      appToken: "xapp-test",
+      allowedUserIds: new Set(["U_ALLOWED"]),
+      dedicatedChannelIds: new Set(["C_DED"]),
+      agent: backend(run),
+      appDb: db,
+      catchUp: { db, cooldownMs: 0, now: () => now },
+      random: () => 1,
+    });
+    app.client.users.conversations.mockImplementationOnce(async () => ({
+      channels: [{ id: "C_DED", is_im: false }],
+    }));
+    app.client.conversations.history.mockImplementation(async () => ({
+      messages: [
+        {
+          ts: String((now - 30_000) / 1_000),
+          user: "U_ALLOWED",
+          text: "pre-enable message should never backfill",
+        },
+      ],
+    }));
+
+    try {
+      await firstAgent.start();
+      await Bun.sleep(20);
+      expect(run).toHaveBeenCalledTimes(0);
+    } finally {
+      await firstAgent.stop();
+    }
+
+    // Verify watermark persisted in app.sqlite
+    const watermarkRow = db
+      .prepare("SELECT dedicated_since FROM slack_dedicated_channels WHERE channel_id = ?")
+      .get("C_DED") as { dedicated_since: number } | null;
+    expect(watermarkRow?.dedicated_since).toBe(now);
+
+    // Advance time and restart: post-enable missed message in C_DED is caught up ahead of generic channels under maxHistoryRequests=1.
+    const enableTime = now;
+    now += 60_000;
+    const secondAgent = new SlackAgent({
+      botToken: "xoxb-test",
+      appToken: "xapp-test",
+      allowedUserIds: new Set(["U_ALLOWED"]),
+      dedicatedChannelIds: new Set(["C_DED"]),
+      agent: backend(run),
+      appDb: db,
+      catchUp: { db, cooldownMs: 0, maxHistoryRequests: 1, now: () => now },
+      random: () => 1,
+    });
+    app.client.users.conversations.mockImplementationOnce(async () => ({
+      channels: [
+        { id: "C_GENERIC_1", is_im: false },
+        { id: "C_GENERIC_2", is_im: false },
+        { id: "C_DED", is_im: false },
+      ],
+    }));
+    const queriedChannels: string[] = [];
+    app.client.conversations.history.mockImplementation(
+      async (options?: Record<string, unknown>) => {
+        queriedChannels.push(String(options?.channel));
+        return {
+          messages: [
+            {
+              ts: String((enableTime - 10_000) / 1_000),
+              user: "U_ALLOWED",
+              text: "old pre-enable message",
+            },
+            {
+              ts: String((enableTime + 10_000) / 1_000),
+              user: "U_ALLOWED",
+              text: "// sidebar ignored during catch-up",
+            },
+            {
+              ts: String((enableTime + 20_000) / 1_000),
+              user: "U_ALLOWED",
+              text: "missed dedicated prompt without mention",
+            },
+          ],
+        };
+      },
+    );
+
+    try {
+      await secondAgent.start();
+      await waitUntil(() => run.mock.calls.length === 1);
+      expect(queriedChannels).toEqual(["C_DED"]);
+      expect(run.mock.calls[0]![0]).toMatchObject({
+        conversationId: `C_DED:${(enableTime + 20_000) / 1_000}`,
+        prompt: `missed dedicated prompt without mention\n\n${DEDICATED_CHANNEL_REPLY_GUIDANCE}`,
+      });
+    } finally {
+      await secondAgent.stop();
+      db.close();
+    }
+  });
+
+  test("catch-up handles missed thread replies in dedicated channels using dedicated intent rules", async () => {
+    const now = 1_710_000_060_000;
+    const enableTime = now - 60_000;
+    const db = seededCatchUpDb(enableTime);
+    db.prepare(
+      "INSERT INTO slack_dedicated_channels (channel_id, dedicated_since) VALUES (?, ?)",
+    ).run("C_DED", enableTime);
+    db.prepare(
+      "INSERT INTO thread_replies (kind, thread_id, user_id, expires_at, seq) VALUES ('owner', ?, ?, ?, 1)",
+    ).run("C_DED:1710000005", "U_OWNER", Date.now() + 60_000);
+
+    const run = mock(async (_request: { conversationId: string; prompt: string }) => "caught up");
+    const reconciler = backend(run);
+    reconciler.listConversations = async () => [
+      {
+        conversationId: "C_DED:1710000005",
+        sessionId: "session-ded-1",
+        state: "inactive",
+        lastActiveAt: enableTime,
+      },
+    ];
+    const agent = new SlackAgent({
+      botToken: "xoxb-test",
+      appToken: "xapp-test",
+      allowedUserIds: new Set(["U_OWNER", "U_COWORKER"]),
+      dedicatedChannelIds: new Set(["C_DED"]),
+      agent: reconciler,
+      appDb: db,
+      catchUp: { db, cooldownMs: 0, now: () => now },
+      random: () => 1,
+    });
+    app.client.users.conversations.mockImplementationOnce(async () => ({
+      channels: [{ id: "C_DED", is_im: false }],
+    }));
+    app.client.conversations.history.mockImplementation(async () => ({ messages: [] }));
+    app.client.conversations.replies.mockImplementation(async () => ({
+      messages: [
+        {
+          ts: String((enableTime + 10_000) / 1_000),
+          thread_ts: "1710000005",
+          user: "U_OWNER",
+          text: "followup note in dedicated thread",
+        },
+        {
+          ts: String((enableTime + 20_000) / 1_000),
+          thread_ts: "1710000005",
+          user: "U_COWORKER",
+          text: "just an observation from coworker",
+        },
+      ],
+    }));
+
+    try {
+      await agent.start();
+      await waitUntil(() => run.mock.calls.length === 1);
+      expect(run.mock.calls[0]![0]).toMatchObject({
+        conversationId: "C_DED:1710000005",
+        requesterId: "U_OWNER",
+        prompt: `followup note in dedicated thread\n\n${DEDICATED_CHANNEL_REPLY_GUIDANCE}`,
+      });
+    } finally {
+      await agent.stop();
+      db.close();
+    }
   });
 });

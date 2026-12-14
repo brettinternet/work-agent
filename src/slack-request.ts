@@ -22,8 +22,11 @@ import { type LogWriter, type RequestLogWriter, writeStructuredLog } from "./log
 import {
   awaitsThreadReply,
   CHANNEL_REPLY_GUIDANCE,
+  CHANNEL_REPLY_LIMIT,
   channelSummaryPrompt,
   conversationId,
+  DEDICATED_CHANNEL_REPLY_GUIDANCE,
+  DEDICATED_CHANNEL_REPLY_LIMIT,
   HELP_MESSAGE,
   needsChannelSummary,
   parseSlackCommand,
@@ -369,12 +372,17 @@ export class SlackRequestPipeline {
         : await this.deps.agent.handleCommand(id, message.requesterId, command, observer);
       return { outcome: "success", finalOutput: output };
     }
-    const sharedChannel = !message.directMessage;
+    const channelReply = !message.directMessage;
+    const dedicatedChannel = Boolean(message.dedicatedChannel);
+    const replyLimit = dedicatedChannel ? DEDICATED_CHANNEL_REPLY_LIMIT : CHANNEL_REPLY_LIMIT;
+    const replyGuidance = dedicatedChannel
+      ? DEDICATED_CHANNEL_REPLY_GUIDANCE
+      : CHANNEL_REPLY_GUIDANCE;
     const request = {
       conversationId: id,
       requesterId: message.requesterId,
-      prompt: sharedChannel
-        ? [message.prompt.trim(), CHANNEL_REPLY_GUIDANCE].filter(Boolean).join("\n\n")
+      prompt: channelReply
+        ? [message.prompt.trim(), replyGuidance].filter(Boolean).join("\n\n")
         : message.prompt,
       ...(attachments.length > 0 ? { attachments } : {}),
       ...(message.budget ? { budget: message.budget } : {}),
@@ -383,8 +391,8 @@ export class SlackRequestPipeline {
     const output = admission
       ? await this.deps.agent.run(request, observer, admission)
       : await this.deps.agent.run(request, observer);
-    if (sharedChannel && needsChannelSummary(output, requestUserMentions(message))) {
-      const summary = await this.summarizeChannelReply(output, message.requestId);
+    if (channelReply && needsChannelSummary(output, requestUserMentions(message), replyLimit)) {
+      const summary = await this.summarizeChannelReply(output, message.requestId, dedicatedChannel);
       return { outcome: "success", finalOutput: summary ?? "", detail: output };
     }
     return { outcome: "success", finalOutput: output };
@@ -393,10 +401,11 @@ export class SlackRequestPipeline {
   private async summarizeChannelReply(
     response: string,
     requestId: string,
+    dedicated = false,
   ): Promise<string | undefined> {
     if (!this.deps.agent.summarize) return undefined;
     try {
-      return await this.deps.agent.summarize(channelSummaryPrompt(response));
+      return await this.deps.agent.summarize(channelSummaryPrompt(response, dedicated));
     } catch (error) {
       this.deps.ops.reportOperatorError(
         "Channel reply summary failed; attaching the full response",

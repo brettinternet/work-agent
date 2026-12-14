@@ -49,6 +49,7 @@ interface SlackAuthentication {
 interface DoctorDependencies {
   slackAuth?: (token: string) => Promise<SlackAuthentication>;
   slackCatchUpAccess?: (token: string) => Promise<void>;
+  slackMemberChannels?: (token: string) => Promise<ReadonlySet<string>>;
   portAvailable?: (port: number, host: string) => Promise<boolean>;
   runningHealthStatus?: (port: number, host: string) => Promise<ReadinessStatus | undefined>;
   socketAvailable?: (path: string) => Promise<boolean>;
@@ -556,6 +557,58 @@ export async function runDoctor(
         "Slack catch-up access",
         "Slack conversation discovery failed; update the app from slack-app-manifest.yaml, reinstall it, and refresh SLACK_BOT_TOKEN",
       );
+    }
+
+    if (config.dedicatedChannelIds.size > 0) {
+      try {
+        const listMemberChannels =
+          dependencies.slackMemberChannels ??
+          (async (token: string): Promise<ReadonlySet<string>> => {
+            const client = new WebClient(token);
+            const memberIds = new Set<string>();
+            let cursor: string | undefined;
+            for (let page = 0; page < 10; page++) {
+              const response = await client.users.conversations({
+                types: "public_channel,private_channel",
+                exclude_archived: true,
+                limit: 200,
+                ...(cursor ? { cursor } : {}),
+              });
+              for (const channel of response.channels ?? []) {
+                if (channel.id) memberIds.add(channel.id);
+              }
+              cursor = response.response_metadata?.next_cursor || undefined;
+              if (!cursor) break;
+            }
+            return memberIds;
+          });
+        const memberChannels = await listMemberChannels(config.slackBotToken);
+        const missing = [...config.dedicatedChannelIds].filter(
+          (channelId) => !memberChannels.has(channelId),
+        );
+        if (missing.length === 0) {
+          diagnostic(
+            diagnostics,
+            "pass",
+            "Dedicated Slack channels",
+            `Bot is a member of all ${config.dedicatedChannelIds.size} configured dedicated channel(s)`,
+          );
+        } else {
+          diagnostic(
+            diagnostics,
+            "fail",
+            "Dedicated Slack channels",
+            `Bot is not a member of dedicated channel(s): ${missing.join(", ")}; invite the bot or update SLACK_DEDICATED_CHANNEL_IDS`,
+          );
+        }
+      } catch {
+        diagnostic(
+          diagnostics,
+          "fail",
+          "Dedicated Slack channels",
+          "Could not verify dedicated Slack channel membership via users.conversations",
+        );
+      }
     }
   }
 
