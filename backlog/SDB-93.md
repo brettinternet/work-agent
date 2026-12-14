@@ -1,12 +1,12 @@
 ---
 id: SDB-93
 title: Add operator-only channel management (create, invite, kick, members, topic) for dedicated Slack channels
-status: in-progress
+status: done
 priority: medium
 labels: [slack, security, cli]
 blocked_by: [SDB-92]
 created: 2026-12-14T17:34:32Z
-updated: 2026-12-14T17:59:16Z
+updated: 2026-12-14T18:00:23Z
 ---
 
 Operators need to provision a dedicated Slack channel created by the bot and manage its membership, topic, and purpose from both the local CLI and Slack without manually copying IDs or exposing channel administration to non-operator coworkers.
