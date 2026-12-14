@@ -57,7 +57,7 @@ const STATIC_GROUPS: ReadonlyArray<ToolGroupSpec> = [
   {
     id: "system",
     summary:
-      "Read benign, redacted host or container-runtime health, OS, CPU, memory, disk, and clock facts",
+      "Read benign, redacted host or container-runtime facts (battery, battery health, power settings, thermal pressure, displays, uptime, OS, kernel, CPU, memory, disk/volumes, clock, runtime/dev tool versions, service health)",
     tools: ["system_info"],
   },
   {
@@ -290,7 +290,7 @@ export function buildToolCatalog(
       const visibleGroups = groups.filter((group) => allowOperatorOnly || !group.operatorOnly);
       if (visibleGroups.length === 0) return "";
       const lines = [
-        `Optional tool groups are lazy-loaded to keep turns fast. Call \`${ENABLE_TOOLS_TOOL}\` with one or more group IDs below when a request needs them (they attach immediately on the next step):`,
+        `Optional tool groups are lazy-loaded to keep turns fast. Call \`${ENABLE_TOOLS_TOOL}\` with one or more group IDs below when a request might need them (they attach immediately on the next step)—do not assume a listed capability is unavailable without enabling its group first:`,
         ...visibleGroups.map((group) => `- \`${group.id}\`: ${group.summary}`),
       ];
       return lines.join("\n");

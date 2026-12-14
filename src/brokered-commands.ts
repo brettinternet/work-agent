@@ -199,7 +199,7 @@ export function brokeredTools(
           "Use repo_fun for playful team questions and lightweight repository celebrations; label its personality, weather, fortune, and bus-factor-style conclusions as approximate.",
         ]
       : []),
-    "Use system_info for supported runtime health, clock, or OS details; Linux results describe the container, not the Docker host.",
+    "Use system_info for supported host or runtime facts (including macOS battery, power, thermal, display, uptime, OS, CPU, memory, disk, clock, and tool versions); Linux results describe the container, not the Docker host.",
   ];
 
   return defineExtension({
