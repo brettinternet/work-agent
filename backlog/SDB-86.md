@@ -1,12 +1,12 @@
 ---
 id: SDB-86
 title: Add operator-only redacted agent_logs tool and opt-in SSRF-safe web_fetch
-status: in-progress
+status: done
 priority: low
 labels: [security, ops]
 blocked_by: [SDB-88]
 created: 2026-12-13T17:36:25Z
-updated: 2026-12-14T16:58:20Z
+updated: 2026-12-14T17:08:19Z
 ---
 
 Two focused utility tools for operator self-diagnosis and reading pasted documentation links in Slack, registered via `pi-durable` `defineTool` and exposed through `src/tool-groups.ts`:
@@ -29,8 +29,17 @@ Affected files: `src/secret-redaction.ts`, `src/agent-logs.ts`, `src/web-fetch.t
 
 ## Acceptance criteria
 
-- [ ] agent_logs rejects symlinks and paths outside the configured log directory (default launchd log dir or WORK_AGENT_LOG_DIR), caps output at 32 KiB, redacts common token patterns via a shared helper, and refuses non-operator requesters (outside SLACK_OPERATOR_USER_IDS / LOCAL_OPERATOR_ID).
-- [ ] web_fetch stays disabled by default and blocks private, loopback, link-local, CGNAT/Tailscale, and IPv6-private targets across initial requests and redirect hops.
-- [ ] web_fetch enforces response size/timeout caps and wraps fetched text in untrusted-content demarcation tags.
-- [ ] Both tools integrate with lazy tool groups in src/tool-groups.ts (web_fetch registered only when enabled; agent_logs hidden from or rejected for non-operators).
-- [ ] Security and unit tests pass under task ci.
+- [x] agent_logs rejects symlinks and paths outside the configured log directory (default launchd log dir or WORK_AGENT_LOG_DIR), caps output at 32 KiB, redacts common token patterns via a shared helper, and refuses non-operator requesters (outside SLACK_OPERATOR_USER_IDS / LOCAL_OPERATOR_ID).
+      Evidence: src/agent-logs.ts uses O_NOFOLLOW + canonical realpath checks in defaultLogDirectory()/WORK_AGENT_LOG_DIR, caps output at 32 KiB, redacts tokens via src/secret-redaction.ts, and refuses non-operators; verified by test/agent-logs.test.ts.
+- [x] web_fetch stays disabled by default and blocks private, loopback, link-local, CGNAT/Tailscale, and IPv6-private targets across initial requests and redirect hops.
+      Evidence: src/web-fetch.ts defaults WORK_AGENT_WEB_FETCH_ENABLED=false, resolves DNS with pinned socket lookup, and blocks loopback, RFC1918, link-local/metadata, CGNAT/Tailscale, multicast, and IPv6-private addresses on initial requests and redirect hops (max 3); verified by test/web-fetch.test.ts.
+- [x] web_fetch enforces response size/timeout caps and wraps fetched text in untrusted-content demarcation tags.
+      Evidence: src/web-fetch.ts enforces 256 KiB download cap (Content-Length + streaming abort) and 20s timeout, extracts readable HTML text, and wraps output in <untrusted_web_content> tags neutralizing closing tags; verified by test/web-fetch.test.ts.
+- [x] Both tools integrate with lazy tool groups in src/tool-groups.ts (web_fetch registered only when enabled; agent_logs hidden from or rejected for non-operators).
+      Evidence: src/tool-groups.ts adds lazy groups ops (operatorOnly: true, hidden/rejected for non-operators in enable_tools) and web (registered only when WORK_AGENT_WEB_FETCH_ENABLED=true); verified by test/agent-logs.test.ts, test/web-fetch.test.ts, and test/tool-groups.test.ts.
+- [x] Security and unit tests pass under task ci.
+      Evidence: task ci passed (betterleaks, biome, shellcheck, prettier, tsc --noEmit, 536 tests across 42 files, 0 failures) and merged to main at ffa1568.
+
+## Summary
+
+Implemented operator-only redacted agent_logs (ops lazy group), shared src/secret-redaction.ts helper, and opt-in SSRF-safe web_fetch (web lazy group) with config/doctor/README/.env.example updates and security/unit tests. Verified with task ci (536/536 passing) and merged to main (eff4cce, merge ffa1568).
