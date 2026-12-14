@@ -24,6 +24,7 @@ export interface Config {
   workspace: string;
   allowedUserIds: Set<string>;
   operatorUserIds: Set<string>;
+  dedicatedChannelIds: Set<string>;
   agentBackend: AgentBackendKind;
   agentMode: AgentMode;
   agentCommandMode: AgentCommandMode;
@@ -72,6 +73,7 @@ const DEFAULTS = {
 } as const;
 
 const MEMBER_ID_PATTERN = /^[UW][A-Z0-9]+$/;
+const CHANNEL_ID_PATTERN = /^[CG][A-Z0-9]+$/;
 
 function required(environment: NodeJS.ProcessEnv, name: string): string {
   const value = environment[name]?.trim();
@@ -265,6 +267,12 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
       .map((value) => value.trim())
       .filter(Boolean),
   );
+  const dedicatedChannelIds = new Set(
+    (optional(environment, "SLACK_DEDICATED_CHANNEL_IDS") ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
+  );
   const agentBackend = environment.WORK_AGENT_BACKEND?.trim() || "pi";
   const agentMode = environment.WORK_AGENT_MODE?.trim() || "read-only";
   const agentCommandMode = environment.WORK_AGENT_COMMAND_MODE?.trim() || "off";
@@ -304,6 +312,13 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
   for (const operatorUserId of operatorUserIds) {
     if (!allowedUserIds.has(operatorUserId)) {
       throw new Error("SLACK_OPERATOR_USER_IDS must contain only allowed user IDs");
+    }
+  }
+  for (const channelId of dedicatedChannelIds) {
+    if (!CHANNEL_ID_PATTERN.test(channelId)) {
+      throw new Error(
+        `SLACK_DEDICATED_CHANNEL_IDS contains an invalid Slack channel ID: ${channelId}`,
+      );
     }
   }
   if (agentBackend === "claude" || agentBackend === "codex") {
@@ -397,6 +412,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     workspace,
     allowedUserIds,
     operatorUserIds,
+    dedicatedChannelIds,
     agentBackend,
     agentMode,
     agentCommandMode,

@@ -7,6 +7,7 @@ const MAX_PROCESSED_MESSAGES = 500;
 interface CatchUpState {
   lastReconciledAt: number;
   processedMessages: Array<{ key: string; processedAt: number }>;
+  dedicatedSince: Map<string, number>;
 }
 
 interface CatchUpMetaRow {
@@ -16,6 +17,11 @@ interface CatchUpMetaRow {
 interface CatchUpProcessedRow {
   message_key: string;
   processed_at: number;
+}
+
+interface DedicatedChannelRow {
+  channel_id: string;
+  dedicated_since: number;
 }
 
 export class SlackCatchUpStore {
@@ -38,6 +44,27 @@ export class SlackCatchUpStore {
     return this.state.processedMessages.some((message) => message.key === key);
   }
 
+  /**
+   * Returns the persisted first-enable watermark for a dedicated channel, recording `now` on first
+   * observation so enabling dedicated mode on an active channel never backfills pre-enable history.
+   */
+  ensureDedicatedSince(channelId: string, now: number): number {
+    const existing = this.state.dedicatedSince.get(channelId);
+    if (existing !== undefined) return existing;
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO slack_dedicated_channels (channel_id, dedicated_since)
+         VALUES (?, ?)`,
+      )
+      .run(channelId, now);
+    const row = this.db
+      .prepare("SELECT dedicated_since FROM slack_dedicated_channels WHERE channel_id = ?")
+      .get(channelId) as { dedicated_since: number } | null;
+    const since = row && Number.isFinite(row.dedicated_since) ? row.dedicated_since : now;
+    this.state.dedicatedSince.set(channelId, since);
+    return since;
+  }
+
   markProcessed(key: string, processedAt: number): void {
     this.state.processedMessages = [
       ...this.state.processedMessages.filter((message) => message.key !== key),
@@ -48,6 +75,7 @@ export class SlackCatchUpStore {
 
   markReconciled(reconciledAt: number, oldestRetainedAt: number): void {
     this.state = {
+      ...this.state,
       lastReconciledAt: reconciledAt,
       processedMessages: this.state.processedMessages.filter(
         (message) => message.processedAt >= oldestRetainedAt,
@@ -57,6 +85,15 @@ export class SlackCatchUpStore {
   }
 
   private load(now: number): CatchUpState {
+    const dedicatedRows = this.db
+      .prepare("SELECT channel_id, dedicated_since FROM slack_dedicated_channels")
+      .all() as DedicatedChannelRow[];
+    const dedicatedSince = new Map<string, number>();
+    for (const row of dedicatedRows) {
+      if (typeof row.channel_id === "string" && Number.isFinite(row.dedicated_since)) {
+        dedicatedSince.set(row.channel_id, row.dedicated_since);
+      }
+    }
     const meta = this.db
       .prepare("SELECT last_reconciled_at FROM slack_catch_up_meta WHERE id = 1")
       .get() as CatchUpMetaRow | null;
@@ -69,11 +106,13 @@ export class SlackCatchUpStore {
         processedMessages: rows
           .filter((row) => typeof row.message_key === "string" && Number.isFinite(row.processed_at))
           .map((row) => ({ key: row.message_key, processedAt: row.processed_at })),
+        dedicatedSince,
       };
     }
     const initial: CatchUpState = {
       lastReconciledAt: now,
       processedMessages: [],
+      dedicatedSince,
     };
     this.state = initial;
     this.save();

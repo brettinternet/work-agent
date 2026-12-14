@@ -43,6 +43,11 @@ export class ThreadReplyStore {
     }
   }
 
+  hasOwner(thread: string): boolean {
+    const owner = this.owners.get(thread);
+    return Boolean(owner && owner.expiresAt > this.now());
+  }
+
   isOwner(thread: string, userId: string): boolean {
     const owner = this.owners.get(thread);
     return owner?.userId === userId && owner.expiresAt > this.now();

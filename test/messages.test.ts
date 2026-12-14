@@ -5,6 +5,8 @@ import {
   channelSummaryPrompt,
   channelThreadIntent,
   conversationId,
+  DEDICATED_CHANNEL_REPLY_LIMIT,
+  dedicatedChannelIntent,
   escapeSlackText,
   formatSlackText,
   isSupportedChannelMessage,
@@ -191,6 +193,109 @@ describe("Slack message helpers", () => {
       text: "The full response is long, so it is attached as a file.",
       fallback:
         "The response was too long to post here, and attaching it as a file failed. Ask for a shorter answer or try again.",
+      detail: full,
+    });
+  });
+
+  test("dedicatedChannelIntent uses an opt-out blocklist with hybrid non-owner thread gating", () => {
+    // Top-level / owner messages respond by default, including file-only uploads.
+    expect(dedicatedChannelIntent("prod deploy looks slow today", "U_BOT", false, true)).toEqual({
+      prompt: "prod deploy looks slow today",
+      respond: true,
+    });
+    expect(dedicatedChannelIntent("", "U_BOT", false, true, true)).toEqual({
+      prompt: "",
+      respond: true,
+    });
+    expect(dedicatedChannelIntent("", "U_BOT", false, true, false).respond).toBe(false);
+
+    // Explicit mentions, laptop:, commands, and pending answers always respond.
+    expect(dedicatedChannelIntent("<@U_BOT> // actually look", "U_BOT", false, false)).toEqual({
+      prompt: "// actually look",
+      respond: true,
+    });
+    expect(dedicatedChannelIntent("laptop: check CI", "U_BOT", false, false)).toEqual({
+      prompt: "check CI",
+      respond: true,
+    });
+    expect(dedicatedChannelIntent("!status", "U_BOT", false, false)).toEqual({
+      prompt: "!status",
+      respond: true,
+    });
+    expect(dedicatedChannelIntent("yep", "U_BOT", true, false)).toEqual({
+      prompt: "yep",
+      respond: true,
+    });
+
+    // Opt-out blocklist skips no-reply, //, fyi:/(fyi), acknowledgements, @other-user, and trivial chatter.
+    for (const skipped of [
+      "No reply needed, just logging this.",
+      "// sidebar note for humans",
+      "fyi: deploying to staging now",
+      "(FYI) rotating keys shortly",
+      "Thanks!",
+      "got it",
+      "<@U_ALICE> can you take a look?",
+      ":thumbsup: :fire:",
+      "👍",
+      "+1",
+      "lol",
+      "nice!",
+      "same",
+      "yep",
+      "yup",
+      "nope",
+      "...",
+    ]) {
+      expect(dedicatedChannelIntent(skipped, "U_BOT", false, true).respond).toBe(false);
+    }
+
+    // Hybrid non-owner thread guard: skips plain observations, responds to ?, REQUEST, or files.
+    expect(
+      dedicatedChannelIntent("I noticed the same latency in us-east", "U_BOT", false, false)
+        .respond,
+    ).toBe(false);
+    expect(
+      dedicatedChannelIntent("Is that related to the cache change?", "U_BOT", false, false).respond,
+    ).toBe(true);
+    expect(
+      dedicatedChannelIntent("please check the error logs", "U_BOT", false, false).respond,
+    ).toBe(true);
+    expect(dedicatedChannelIntent("attached trace", "U_BOT", false, false, true).respond).toBe(
+      true,
+    );
+  });
+
+  test("enforces the 2,500-character dedicated channel reply limit and summary prompt", () => {
+    expect(DEDICATED_CHANNEL_REPLY_LIMIT).toBe(2_500);
+    expect(needsChannelSummary("a".repeat(2_000), new Set(), DEDICATED_CHANNEL_REPLY_LIMIT)).toBe(
+      false,
+    );
+    expect(needsChannelSummary("a".repeat(2_500), new Set(), DEDICATED_CHANNEL_REPLY_LIMIT)).toBe(
+      false,
+    );
+    expect(needsChannelSummary("a".repeat(2_501), new Set(), DEDICATED_CHANNEL_REPLY_LIMIT)).toBe(
+      true,
+    );
+    expect(channelSummaryPrompt("Long answer", true)).toContain(
+      "dedicated Slack channel in at most 1800 characters",
+    );
+    expect(
+      planChannelReply("a".repeat(2_000), new Set(), { limit: DEDICATED_CHANNEL_REPLY_LIMIT }),
+    ).toEqual({
+      kind: "inline",
+      text: "a".repeat(2_000),
+    });
+    const full = "x".repeat(3_000);
+    expect(
+      planChannelReply("a".repeat(1_500), new Set(), {
+        detail: full,
+        limit: DEDICATED_CHANNEL_REPLY_LIMIT,
+      }),
+    ).toEqual({
+      kind: "detail",
+      text: "a".repeat(1_500),
+      fallback: `${"a".repeat(1_500)}\n\n_The full response could not be attached._`,
       detail: full,
     });
   });

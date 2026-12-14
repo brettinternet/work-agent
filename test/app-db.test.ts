@@ -81,6 +81,7 @@ describe("app.sqlite schema migrations", () => {
       migrateAppDatabase(db);
       expect(db.prepare("SELECT version, name FROM schema_migrations").all()).toEqual([
         { version: 1, name: "initial_runtime_stores" },
+        { version: 2, name: "slack_dedicated_channel_watermarks" },
       ]);
 
       // Future schema version fails closed.

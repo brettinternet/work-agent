@@ -8,11 +8,13 @@ const AGENT_COMMANDS = new Set<AgentCommand>(["reset", "status", "cancel"]);
 
 /** Hard inline budget for one formatted reply in a shared channel, including thread replies. */
 export const CHANNEL_REPLY_LIMIT = 1_000;
+/** Hard inline budget for one formatted reply in a dedicated bot channel. */
+export const DEDICATED_CHANNEL_REPLY_LIMIT = 2_500;
 const EMPTY_RESPONSE = "Completed without a text response.";
 const DETAIL_UNAVAILABLE_NOTE = "\n\n_The full response could not be attached._";
-const SUMMARY_LIMIT = CHANNEL_REPLY_LIMIT - DETAIL_UNAVAILABLE_NOTE.length;
 /** Requested summary length; leaves room for formatting expansion before the hard check. */
 const SUMMARY_TARGET = 700;
+const DEDICATED_SUMMARY_TARGET = 1_800;
 const SUMMARY_UNAVAILABLE = "The full response is long, so it is attached as a file.";
 const LONG_REPLY_FAILED =
   "The response was too long to post here, and attaching it as a file failed. Ask for a shorter answer or try again.";
@@ -22,13 +24,18 @@ export const CHANNEL_REPLY_GUIDANCE = `<slack-delivery>
 This is a shared Slack channel thread. Reply in about 50–100 words: lead with the answer, then only the important caveat and next step. Skip routine reports, repeated context, and tool narration. Write extensive detail only when requested or genuinely necessary; a reply over ${CHANNEL_REPLY_LIMIT.toLocaleString("en-US")} characters is posted as a short summary with the full text attached as a file.
 </slack-delivery>`;
 
+/** Per-request guidance for dedicated channels where the bot is the primary host. */
+export const DEDICATED_CHANNEL_REPLY_GUIDANCE = `<slack-delivery>
+This is your dedicated Slack channel where you are the primary host rather than a guest in a shared channel. Give clear, direct answers scaled to the question—concise for quick asks and thorough when detail helps—without routine status filler or tool narration. A reply over ${DEDICATED_CHANNEL_REPLY_LIMIT.toLocaleString("en-US")} characters is posted as a summary with the full text attached as a file.
+</slack-delivery>`;
+
 export const HELP_MESSAGE = `Work Agent commands:
 • !help — show this help
 • !status — show the conversation session
 • !reset — start a fresh session
 • !cancel (or cancel) — stop the active request
 
-Send a prompt or attach a supported text/image file in a DM. In a channel, mention the bot to start or rejoin a thread. Clear requests in an active bot thread and answers to a question directed at you need no mention. For other follow-ups, use an @mention or \`laptop:\`.`;
+Send a prompt or attach a supported text/image file in a DM. In a shared channel, mention the bot to start or rejoin a thread; clear requests in an active bot thread and answers to a question directed at you need no mention (use an @mention or \`laptop:\` for other follow-ups). In a dedicated channel, top-level posts start a thread without an @mention; skip the bot with \`//\`, \`fyi:\`, \`@person\`, or \`no reply needed\`.`;
 
 export type SlackCommand =
   | { kind: "agent"; command: AgentCommand }
@@ -61,7 +68,10 @@ export function stripBotMention(text: string, botUserId: string): string {
 const ACKNOWLEDGEMENT =
   /^(?:(?:thanks|thank you|thx)(?:[,.!\s]+(?:<@[A-Z0-9_]+>|[a-z][\w'-]*))?|got it|okay|ok|sounds good|great|cool|perfect|done)[.!\s]*$/i;
 const NO_REPLY = /\b(?:no (?:reply|response) (?:needed|required)|no need to (?:reply|respond))\b/i;
+const SIDEBAR_OPT_OUT = /^(?:\/\/|\(fyi\)(?:\b|[\s:,-]|$)|fyi\s*:)/i;
 const HUMAN_ADDRESSEE = /^<@[A-Z0-9_]+>[,:]?\s*/;
+const TRIVIAL_CHATTER =
+  /^(?:[\s.!?,…\-–—]*(?::[a-z0-9_+-]+:|(?:\p{Extended_Pictographic}|\uFE0F|\u200D)+|\+1|\b(?:lol|lmao|nice|same|yep|yup|nope)\b)[\s.!?,…\-–—]*)+$|^[\s.!?,…\-–—]+$/iu;
 const REQUEST =
   /^(?:(?:also|actually|and|but|no)[,\s]+)*(?:(?:can|could|would|will|should) you\b|please\b|(?:check|compare|create|debug|explain|find|fix|implement|investigate|look|open|review|run|show|summarize|test|try|update|verify)\b)|\b(?:what about|how about|can we|could we|should we)\b/i;
 const LAPTOP_PREFIX = /^laptop\s*[:,]\s*/i;
@@ -93,6 +103,54 @@ export function channelThreadIntent(
   return {
     prompt,
     respond: awaitingReply || (allowRequest && REQUEST.test(prompt)),
+  };
+}
+
+/**
+ * Generous opt-out intent filter for dedicated bot channels.
+ * Top-level posts and replies from the thread owner (or threads with no recorded owner) respond by
+ * default unless matched by the opt-out blocklist. Replies from another allowed user in an owned
+ * thread require a question, clear request, attached file, or explicit address/pending answer.
+ */
+export function dedicatedChannelIntent(
+  text: string,
+  botUserId: string,
+  awaitingReply: boolean,
+  isTopLevelOrOwner = true,
+  hasFiles = false,
+): ChannelThreadIntent {
+  const trimmed = text.trim();
+  const explicitlyMentioned = trimmed.includes(`<@${botUserId}>`);
+  const laptopPrompt = trimmed.replace(LAPTOP_PREFIX, "");
+  const explicitlyAddressed = laptopPrompt !== trimmed;
+  const prompt = stripBotMention(explicitlyAddressed ? laptopPrompt : trimmed, botUserId);
+
+  if (explicitlyMentioned || explicitlyAddressed || parseSlackCommand(prompt)) {
+    return { prompt, respond: true };
+  }
+  if (!prompt) {
+    return { prompt, respond: hasFiles };
+  }
+  if (
+    NO_REPLY.test(prompt) ||
+    SIDEBAR_OPT_OUT.test(prompt) ||
+    ACKNOWLEDGEMENT.test(prompt) ||
+    HUMAN_ADDRESSEE.test(prompt)
+  ) {
+    return { prompt, respond: false };
+  }
+  if (awaitingReply) {
+    return { prompt, respond: true };
+  }
+  if (TRIVIAL_CHATTER.test(prompt)) {
+    return { prompt, respond: false };
+  }
+  if (isTopLevelOrOwner) {
+    return { prompt, respond: true };
+  }
+  return {
+    prompt,
+    respond: hasFiles || prompt.includes("?") || REQUEST.test(prompt),
   };
 }
 
@@ -163,29 +221,34 @@ function fitsSummary(
   summary: string,
   allowedUserMentions?: ReadonlySet<string>,
   prefix = "",
+  limit = CHANNEL_REPLY_LIMIT,
 ): boolean {
+  const summaryLimit = limit - DETAIL_UNAVAILABLE_NOTE.length;
   return (
     Boolean(summary.trim()) &&
-    prefix.length + formatChannelReply(summary, allowedUserMentions).length <= SUMMARY_LIMIT
+    prefix.length + formatChannelReply(summary, allowedUserMentions).length <= summaryLimit
   );
 }
 
 /**
- * True when a shared-channel reply exceeds {@link CHANNEL_REPLY_LIMIT} after Slack escaping.
- * `allowedUserMentions` is a subset of the mentions allowed at delivery; any other mention is
- * checked escaped, which is only longer, so this check is never looser than delivery.
+ * True when a channel reply exceeds `limit` (default {@link CHANNEL_REPLY_LIMIT}) after Slack
+ * escaping. `allowedUserMentions` is a subset of the mentions allowed at delivery; any other
+ * mention is checked escaped, which is only longer, so this check is never looser than delivery.
  */
 export function needsChannelSummary(
   response: string,
   allowedUserMentions: ReadonlySet<string> = new Set(),
+  limit = CHANNEL_REPLY_LIMIT,
 ): boolean {
-  return formatChannelReply(response, allowedUserMentions).length > CHANNEL_REPLY_LIMIT;
+  return formatChannelReply(response, allowedUserMentions).length > limit;
 }
 
-/** Prompts for a single standalone summary of an overflowing shared-channel reply. */
-export function channelSummaryPrompt(response: string): string {
+/** Prompts for a single standalone summary of an overflowing channel reply. */
+export function channelSummaryPrompt(response: string, dedicated = false): string {
+  const target = dedicated ? DEDICATED_SUMMARY_TARGET : SUMMARY_TARGET;
+  const scope = dedicated ? "dedicated" : "shared";
   return [
-    `Summarize the following response for a shared Slack channel in at most ${SUMMARY_TARGET} characters.`,
+    `Summarize the following response for a ${scope} Slack channel in at most ${target} characters.`,
     "Lead with the answer, then any material caveat and next step, so readers need not open the attached file.",
     "Do not mention the file or use tools. Reply with only the summary.",
     "",
@@ -200,22 +263,24 @@ export type ChannelReply =
   | { kind: "detail"; text: string; fallback: string; detail: string };
 
 /**
- * Plans one shared-channel reply within {@link CHANNEL_REPLY_LIMIT}, including an optional trusted
- * mrkdwn `label`. A response that does not fit is preserved in full as `detail` and introduced by
- * a validated summary or an honest note. `fallback` is the single reply to send when attaching the
- * detail fails.
+ * Plans one channel reply within `options.limit` (default {@link CHANNEL_REPLY_LIMIT}), including
+ * an optional trusted mrkdwn `label`. A response that does not fit is preserved in full as `detail`
+ * and introduced by a validated summary or an honest note. `fallback` is the single reply to send
+ * when attaching the detail fails.
  */
 export function planChannelReply(
   output: string,
   allowedUserMentions: ReadonlySet<string>,
-  options: { detail?: string; label?: string } = {},
+  options: { detail?: string; label?: string; limit?: number } = {},
 ): ChannelReply {
-  const { detail, label } = options;
+  const { detail, label, limit = CHANNEL_REPLY_LIMIT } = options;
   const prefix = label ? `${label} ` : "";
   const text = `${prefix}${formatChannelReply(output, allowedUserMentions)}`;
-  if (detail === undefined && text.length <= CHANNEL_REPLY_LIMIT) return { kind: "inline", text };
+  if (detail === undefined && text.length <= limit) return { kind: "inline", text };
   const summary =
-    detail !== undefined && fitsSummary(output, allowedUserMentions, prefix) ? text : undefined;
+    detail !== undefined && fitsSummary(output, allowedUserMentions, prefix, limit)
+      ? text
+      : undefined;
   return {
     kind: "detail",
     text: summary ?? `${prefix}${SUMMARY_UNAVAILABLE}`,

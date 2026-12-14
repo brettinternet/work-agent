@@ -30,7 +30,7 @@ export function assertValidSqliteHeaderIfNonEmpty(path: string): void {
   }
 }
 
-export const LATEST_APP_SCHEMA_VERSION = 1;
+export const LATEST_APP_SCHEMA_VERSION = 2;
 
 export const APP_SCHEMA_TABLES = [
   "schema_migrations",
@@ -41,6 +41,7 @@ export const APP_SCHEMA_TABLES = [
   "thread_replies",
   "slack_catch_up_meta",
   "slack_catch_up_processed",
+  "slack_dedicated_channels",
   "abuse_blocks",
   "abuse_grants",
 ] as const;
@@ -142,6 +143,18 @@ export const APP_MIGRATIONS: readonly AppMigration[] = [
           user_id TEXT PRIMARY KEY,
           created_at INTEGER NOT NULL,
           until INTEGER NOT NULL
+        );
+      `);
+    },
+  },
+  {
+    version: 2,
+    name: "slack_dedicated_channel_watermarks",
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS slack_dedicated_channels (
+          channel_id TEXT PRIMARY KEY,
+          dedicated_since INTEGER NOT NULL
         );
       `);
     },

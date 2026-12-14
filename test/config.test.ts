@@ -41,6 +41,7 @@ describe("loadConfig", () => {
       workspace,
       allowedUserIds: new Set(["U0123", "U0456"]),
       operatorUserIds: new Set(),
+      dedicatedChannelIds: new Set(),
       agentBackend: "pi",
       agentMode: "read-only",
       agentCommandMode: "off",
@@ -111,6 +112,7 @@ describe("loadConfig", () => {
       ...valid,
       SLACK_ALLOWED_USER_IDS: " U0123, U0123, U0789 ",
       SLACK_OPERATOR_USER_IDS: " U0789, U0789 ",
+      SLACK_DEDICATED_CHANNEL_IDS: " C0123, G0456, C0123 ",
       WORK_AGENT_BACKEND: "pi",
       WORK_AGENT_MODE: "read-write",
       WORK_AGENT_COMMAND_MODE: "brokered",
@@ -129,6 +131,7 @@ describe("loadConfig", () => {
 
     expect(config.allowedUserIds).toEqual(new Set(["U0123", "U0789"]));
     expect(config.operatorUserIds).toEqual(new Set(["U0789"]));
+    expect(config.dedicatedChannelIds).toEqual(new Set(["C0123", "G0456"]));
     expect(config.agentBackend).toBe("pi");
     expect(config.agentMode).toBe("read-write");
     expect(config.agentCommandMode).toBe("brokered");
@@ -168,6 +171,17 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...valid, SLACK_OPERATOR_USER_IDS: "U_NOT_ALLOWED" })).toThrow(
       "SLACK_OPERATOR_USER_IDS must contain only allowed user IDs",
     );
+  });
+
+  test("validates SLACK_DEDICATED_CHANNEL_IDS as Slack C/G channel IDs", () => {
+    expect(
+      loadConfig({ ...valid, SLACK_DEDICATED_CHANNEL_IDS: "C123, G456" }).dedicatedChannelIds,
+    ).toEqual(new Set(["C123", "G456"]));
+    for (const invalid of ["#general", "D12345", "c12345", "C123-bad"]) {
+      expect(() => loadConfig({ ...valid, SLACK_DEDICATED_CHANNEL_IDS: invalid })).toThrow(
+        `SLACK_DEDICATED_CHANNEL_IDS contains an invalid Slack channel ID: ${invalid}`,
+      );
+    }
   });
 
   test("retains configured conversation concurrency in read-only mode", () => {

@@ -4,6 +4,7 @@ import { type LogWriter, writeStructuredLog } from "./log.ts";
 import {
   channelThreadIntent,
   conversationId,
+  dedicatedChannelIntent,
   isSupportedChannelMessage,
   isSupportedDirectMessage,
   stripBotMention,
@@ -57,6 +58,7 @@ export interface SlackCatchUpDeps {
   client: SlackClient;
   ops: SlackOperationRunner;
   allowedUserIds: ReadonlySet<string>;
+  dedicatedChannelIds?: ReadonlySet<string>;
   threadReplies: ThreadReplyStore;
   listConversations?: () => Promise<ConversationSummary[]>;
   getBotIdentity: () => { botUserId: string; botId?: string };
@@ -82,7 +84,11 @@ export class SlackCatchUp {
     if (!config) return;
     const now = config.now ?? Date.now;
     try {
-      this.store = new SlackCatchUpStore(config.db, now(), this.deps.operatorLog);
+      const startupNow = now();
+      this.store = new SlackCatchUpStore(config.db, startupNow, this.deps.operatorLog);
+      for (const channelId of this.deps.dedicatedChannelIds ?? []) {
+        this.store.ensureDedicatedSince(channelId, startupNow);
+      }
     } catch (error) {
       this.reportError("Unable to initialize Slack catch-up state", error);
       return;
@@ -177,6 +183,10 @@ export class SlackCatchUp {
       this.reportError("Unable to list Slack conversations for catch-up", error);
     }
 
+    for (const channelId of this.deps.dedicatedChannelIds ?? []) {
+      targets.push({ channel: channelId, directMessage: false });
+    }
+
     const uniqueTargets = targets
       .filter(
         (target, index) =>
@@ -187,7 +197,13 @@ export class SlackCatchUp {
       )
       .sort((left, right) => {
         const priority = (target: CatchUpTarget): number =>
-          target.directMessage ? 0 : target.threadTs ? 1 : 2;
+          target.directMessage
+            ? 0
+            : this.isDedicatedChannel(target.channel)
+              ? 1
+              : target.threadTs
+                ? 2
+                : 3;
         return priority(left) - priority(right);
       });
     const historyRequestLimit = config.maxHistoryRequests ?? DEFAULT_CATCH_UP_MAX_HISTORY_REQUESTS;
@@ -196,6 +212,10 @@ export class SlackCatchUp {
     const { botUserId } = this.deps.getBotIdentity();
     for (const target of uniqueTargets) {
       if (this.deps.ops.isStopping) return;
+      const targetOldestAt = this.isDedicatedChannel(target.channel)
+        ? Math.max(oldestAt, store.ensureDedicatedSince(target.channel, reconciliationAt))
+        : oldestAt;
+      if (targetOldestAt >= reconciliationAt) continue;
       if (historyRequests >= historyRequestLimit) {
         complete = false;
         break;
@@ -208,7 +228,7 @@ export class SlackCatchUp {
                 this.deps.client.conversations.replies({
                   channel: target.channel,
                   ts: target.threadTs,
-                  oldest: String(oldestAt / 1_000),
+                  oldest: String(targetOldestAt / 1_000),
                   latest: String(reconciliationAt / 1_000),
                   inclusive: false,
                   limit: 100,
@@ -219,7 +239,7 @@ export class SlackCatchUp {
               await this.deps.ops.slackOperation(
                 this.deps.client.conversations.history({
                   channel: target.channel,
-                  oldest: String(oldestAt / 1_000),
+                  oldest: String(targetOldestAt / 1_000),
                   latest: String(reconciliationAt / 1_000),
                   inclusive: false,
                   limit: 100,
@@ -230,7 +250,7 @@ export class SlackCatchUp {
           const timestamp = Number(message.ts) * 1_000;
           return (
             Number.isFinite(timestamp) &&
-            timestamp > oldestAt &&
+            timestamp > targetOldestAt &&
             timestamp < reconciliationAt &&
             timestamp > (target.handledThrough ?? 0)
           );
@@ -334,6 +354,10 @@ export class SlackCatchUp {
     }
   }
 
+  private isDedicatedChannel(channel: string): boolean {
+    return this.deps.dedicatedChannelIds?.has(channel) ?? false;
+  }
+
   private isOwnBotMessage(message: SlackHistoryMessage): boolean {
     const { botUserId, botId } = this.deps.getBotIdentity();
     return (
@@ -360,24 +384,48 @@ export class SlackCatchUp {
       : isSupportedChannelMessage(message.subtype);
     if (!supported) return undefined;
     const { botUserId } = this.deps.getBotIdentity();
+    const dedicatedChannel = !target.directMessage && this.isDedicatedChannel(target.channel);
     const rawText = message.text ?? "";
     const files = message.files ?? [];
     let prompt = rawText;
     let threadTs = target.threadTs;
     let pendingAnswer = false;
+    let isDedicatedTopLevel = false;
     if (!target.directMessage && target.threadTs) {
-      pendingAnswer = this.deps.threadReplies.expects(
-        conversationId(target.channel, target.threadTs),
-        message.user,
-      );
-      const intent = channelThreadIntent(
+      const id = conversationId(target.channel, target.threadTs);
+      pendingAnswer = this.deps.threadReplies.expects(id, message.user);
+      const intent = dedicatedChannel
+        ? dedicatedChannelIntent(
+            rawText,
+            botUserId,
+            pendingAnswer,
+            !this.deps.threadReplies.hasOwner(id) ||
+              this.deps.threadReplies.isOwner(id, message.user),
+            files.length > 0,
+          )
+        : channelThreadIntent(
+            rawText,
+            botUserId,
+            pendingAnswer,
+            this.deps.threadReplies.isOwner(id, message.user),
+          );
+      if (!intent.respond) return undefined;
+      prompt = intent.prompt;
+    } else if (!target.directMessage && dedicatedChannel) {
+      const existingThreadTs =
+        message.thread_ts && message.thread_ts !== message.ts ? message.thread_ts : undefined;
+      isDedicatedTopLevel = !existingThreadTs;
+      threadTs = existingThreadTs ?? message.ts;
+      const id = conversationId(target.channel, threadTs);
+      pendingAnswer = existingThreadTs ? this.deps.threadReplies.expects(id, message.user) : false;
+      const intent = dedicatedChannelIntent(
         rawText,
         botUserId,
         pendingAnswer,
-        this.deps.threadReplies.isOwner(
-          conversationId(target.channel, target.threadTs),
-          message.user,
-        ),
+        !existingThreadTs ||
+          !this.deps.threadReplies.hasOwner(id) ||
+          this.deps.threadReplies.isOwner(id, message.user),
+        files.length > 0,
       );
       if (!intent.respond) return undefined;
       prompt = intent.prompt;
@@ -397,9 +445,12 @@ export class SlackCatchUp {
       prompt,
       files,
       directMessage: target.directMessage,
+      ...(dedicatedChannel ? { dedicatedChannel } : {}),
       ...(pendingAnswer ? { pendingAnswer } : {}),
       ...(!target.directMessage &&
-      (rawText.includes(`<@${botUserId}>`) || /^\s*laptop\s*[:,]/i.test(rawText))
+      (isDedicatedTopLevel ||
+        rawText.includes(`<@${botUserId}>`) ||
+        /^\s*laptop\s*[:,]/i.test(rawText))
         ? { explicitRejoin: true }
         : {}),
       timestamp: Number(message.ts) * 1_000,

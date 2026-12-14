@@ -12,7 +12,7 @@ import {
 import { PI_RESOURCE_POLICY_DESCRIPTION } from "../src/durable-backend.ts";
 import { HealthState, type ReadinessStatus, startHealthServer } from "../src/health.ts";
 import { LOCAL_PROTOCOL_VERSION } from "../src/local-protocol.ts";
-import { openAppDatabase } from "../src/storage/app-db.ts";
+import { LATEST_APP_SCHEMA_VERSION, openAppDatabase } from "../src/storage/app-db.ts";
 
 const workspace = join(process.cwd(), "test");
 const valid = {
@@ -27,6 +27,7 @@ function dependencies() {
   return {
     slackAuth: mock(async () => ({ user_id: "U_BOT" })),
     slackCatchUpAccess: mock(async () => {}),
+    slackMemberChannels: mock(async () => new Set<string>()),
     portAvailable: mock(async () => true),
     runningHealthStatus: mock(async (): Promise<ReadinessStatus | undefined> => undefined),
     socketAvailable: mock(async () => true),
@@ -510,7 +511,7 @@ describe("runDoctor", () => {
         expect.objectContaining({
           status: "pass",
           check: "App database",
-          message: "app.sqlite is healthy (schema v1)",
+          message: `app.sqlite is healthy (schema v${LATEST_APP_SCHEMA_VERSION})`,
         }),
       );
 
@@ -554,5 +555,33 @@ describe("runDoctor", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("verifies bot membership for configured SLACK_DEDICATED_CHANNEL_IDS", async () => {
+    const checks = dependencies();
+    checks.slackMemberChannels.mockImplementationOnce(async () => new Set(["C0123", "G0456"]));
+    const passResult = await runDoctor(
+      { ...valid, SLACK_DEDICATED_CHANNEL_IDS: "C0123,G0456" },
+      checks,
+    );
+    expect(passResult.ok).toBe(true);
+    expect(passResult.diagnostics).toContainEqual({
+      status: "pass",
+      check: "Dedicated Slack channels",
+      message: "Bot is a member of all 2 configured dedicated channel(s)",
+    });
+
+    checks.slackMemberChannels.mockImplementationOnce(async () => new Set(["C0123"]));
+    const missingResult = await runDoctor(
+      { ...valid, SLACK_DEDICATED_CHANNEL_IDS: "C0123,G0456" },
+      checks,
+    );
+    expect(missingResult.ok).toBe(false);
+    expect(missingResult.diagnostics).toContainEqual({
+      status: "fail",
+      check: "Dedicated Slack channels",
+      message:
+        "Bot is not a member of dedicated channel(s): G0456; invite the bot or update SLACK_DEDICATED_CHANNEL_IDS",
+    });
   });
 });

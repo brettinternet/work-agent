@@ -28,6 +28,7 @@ function config(): Config {
     workspace: process.cwd(),
     allowedUserIds: new Set(["U_TEST"]),
     operatorUserIds: new Set(),
+    dedicatedChannelIds: new Set(),
     agentBackend: "pi",
     agentMode: "read-only",
     agentCommandMode: "off",

@@ -16,6 +16,7 @@ import { type LogWriter, type RequestLogWriter, writeStructuredLog } from "./log
 import {
   channelThreadIntent,
   conversationId,
+  dedicatedChannelIntent,
   isSupportedChannelMessage,
   isSupportedDirectMessage,
   stripBotMention,
@@ -51,6 +52,7 @@ interface SlackAgentOptions {
   appToken: string;
   allowedUserIds: ReadonlySet<string>;
   operatorUserIds?: ReadonlySet<string>;
+  dedicatedChannelIds?: ReadonlySet<string>;
   agent: CancellableAgentBackend;
   /** Rejects abusive or unauthorized high-budget requests before any work starts. */
   abuse?: AbuseGate;
@@ -88,6 +90,7 @@ export class SlackAgent {
   private readonly threadReplies: ThreadReplyStore;
   private readonly receiver: SocketModeReceiver;
   private readonly userDirectory: SlackUserDirectory;
+  private readonly dedicatedChannelIds: ReadonlySet<string>;
   private readonly catchUp: SlackCatchUp;
   private readonly requests: SlackRequestPipeline;
   private workspaceEmojiNames: string[] = [];
@@ -99,6 +102,7 @@ export class SlackAgent {
       1,
       Math.floor(options.maxOwnedChannelThreads ?? DEFAULT_MAX_OWNED_CHANNEL_THREADS),
     );
+    this.dedicatedChannelIds = options.dedicatedChannelIds ?? new Set();
     this.userDirectory =
       options.userDirectory ?? new SlackUserDirectory({ botToken: options.botToken });
     this.ops = new SlackOperationRunner({
@@ -169,6 +173,7 @@ export class SlackAgent {
       client: this.app.client,
       ops: this.ops,
       allowedUserIds: options.allowedUserIds,
+      dedicatedChannelIds: this.dedicatedChannelIds,
       threadReplies: this.threadReplies,
       listConversations: options.agent.listConversations
         ? () => options.agent.listConversations!()
@@ -306,6 +311,7 @@ export class SlackAgent {
       )
         return;
       const id = conversationId(event.channel, threadTs);
+      const dedicatedChannel = this.dedicatedChannelIds.has(event.channel);
       this.rememberOwnedChannelThread(id);
       this.threadReplies.setOwner(id, event.user);
       this.threadReplies.clear(id);
@@ -318,6 +324,7 @@ export class SlackAgent {
         prompt,
         files,
         directMessage: false,
+        ...(dedicatedChannel ? { dedicatedChannel } : {}),
         ...(event.client_msg_id ? { clientMessageId: event.client_msg_id } : {}),
       });
     });
@@ -333,11 +340,20 @@ export class SlackAgent {
           : isSupportedChannelMessage(event.subtype))
       )
         return;
-      const threadTs = "thread_ts" in event ? event.thread_ts : undefined;
-      if (!directMessage) {
-        if (!threadTs || !(await this.ownsChannelThread(conversationId(event.channel, threadTs))))
+      const dedicatedChannel = !directMessage && this.dedicatedChannelIds.has(event.channel);
+      const existingThreadTs = "thread_ts" in event ? event.thread_ts : undefined;
+      if (!directMessage && !dedicatedChannel) {
+        if (
+          !existingThreadTs ||
+          !(await this.ownsChannelThread(conversationId(event.channel, existingThreadTs)))
+        )
           return;
       }
+      const threadTs = directMessage
+        ? existingThreadTs
+        : dedicatedChannel
+          ? (existingThreadTs ?? event.ts)
+          : existingThreadTs;
       const clientMessageId = "client_msg_id" in event ? event.client_msg_id : undefined;
       if (!this.options.allowedUserIds.has(event.user)) {
         if (
@@ -349,26 +365,41 @@ export class SlackAgent {
         return;
       }
       const rawText = "text" in event ? (event.text ?? "") : "";
+      const files = eventFiles(event);
       const id = conversationId(event.channel, threadTs);
       const pendingAnswer = !directMessage && this.threadReplies.expects(id, event.user);
       const intent = directMessage
         ? { prompt: rawText, respond: true }
-        : channelThreadIntent(
-            rawText,
-            this.botUserId,
-            pendingAnswer,
-            this.threadReplies.isOwner(id, event.user),
-          );
-      const files = eventFiles(event);
+        : dedicatedChannel
+          ? dedicatedChannelIntent(
+              rawText,
+              this.botUserId,
+              pendingAnswer,
+              !existingThreadTs ||
+                !this.threadReplies.hasOwner(id) ||
+                this.threadReplies.isOwner(id, event.user),
+              files.length > 0,
+            )
+          : channelThreadIntent(
+              rawText,
+              this.botUserId,
+              pendingAnswer,
+              this.threadReplies.isOwner(id, event.user),
+            );
       if (
         (!intent.prompt && files.length === 0) ||
         !intent.respond ||
         !this.acceptEvent(body.event_id, event.channel, event.ts, clientMessageId)
       )
         return;
+      if (dedicatedChannel) {
+        this.rememberOwnedChannelThread(id);
+      }
       if (
         !directMessage &&
-        (rawText.includes(`<@${this.botUserId}>`) || /^\s*laptop\s*[:,]/i.test(rawText))
+        ((dedicatedChannel && !existingThreadTs) ||
+          rawText.includes(`<@${this.botUserId}>`) ||
+          /^\s*laptop\s*[:,]/i.test(rawText))
       ) {
         this.threadReplies.setOwner(id, event.user);
       }
@@ -382,6 +413,7 @@ export class SlackAgent {
         prompt: intent.prompt,
         files,
         directMessage,
+        ...(dedicatedChannel ? { dedicatedChannel } : {}),
         ...(pendingAnswer ? { pendingAnswer } : {}),
         ...(clientMessageId ? { clientMessageId } : {}),
       });

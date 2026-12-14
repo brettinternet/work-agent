@@ -2,7 +2,9 @@ import type { VisualUpload, VisualUploadReceipt } from "./agent.ts";
 import type { HealthState } from "./health.ts";
 import { type LogWriter, writeStructuredLog } from "./log.ts";
 import {
+  CHANNEL_REPLY_LIMIT,
   type ChannelReply,
+  DEDICATED_CHANNEL_REPLY_LIMIT,
   formatSlackText,
   planChannelReply,
   slackUserMentions,
@@ -309,12 +311,16 @@ async function publishResult(
 ): Promise<DeliveryResult> {
   const { channel, threadTs } = message;
   if (!message.directMessage) {
+    const limit = message.dedicatedChannel ? DEDICATED_CHANNEL_REPLY_LIMIT : CHANNEL_REPLY_LIMIT;
     return publishChannelResult(
       client,
       ops,
       channel,
       threadTs,
-      planChannelReply(output, allowedUserMentions, detail === undefined ? {} : { detail }),
+      planChannelReply(output, allowedUserMentions, {
+        ...(detail === undefined ? {} : { detail }),
+        limit,
+      }),
     );
   }
   const [first, ...rest] = splitSlackMessage(formatSlackText(output, allowedUserMentions));
