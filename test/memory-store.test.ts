@@ -18,6 +18,7 @@ import {
   fauxProvider,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
+import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { ConversationCoordinator } from "../src/conversation-coordinator.ts";
 import { DurableAgentBackend } from "../src/durable-backend.ts";
@@ -31,6 +32,13 @@ import {
   MemoryStore,
   sanitizeFtsQuery,
 } from "../src/memory-store.ts";
+import {
+  MEMORY_FORGET_TOOL,
+  MEMORY_SAVE_TOOL,
+  MEMORY_SEARCH_TOOL,
+  MEMORY_UPDATE_CURATED_TOOL,
+} from "../src/memory-tools.ts";
+import { ENABLE_TOOLS_TOOL } from "../src/tool-groups.ts";
 
 const tempDirs: string[] = [];
 
@@ -369,6 +377,170 @@ describe("Multi-user memory authorization and prompt injection isolation", () =>
       expect(backend.memoryStore.get("mem_op_fact")?.provenance).toBe("operator_stated");
       expect(backend.memoryStore.get("mem_op_fact")?.createdBy).toBe("U0OPERATOR");
       expect(readFileSync(join(memoryDir, "team.md"), "utf8")).toBe("On-call rotates Tuesdays.\n");
+    } finally {
+      await backend.close();
+    }
+  });
+
+  test("exposes memory_search without enable_tools, guides recall without curated files, and restricts memory_write to operators", async () => {
+    const workspace = createTempDir("work-agent-mem-lazy-ws-");
+    const observedContexts: Context[] = [];
+    const faux = fauxProvider();
+    faux.setResponses([
+      // Turn 1 (non-operator): calls memory_search directly on step 1 without enable_tools, and attempts enable_tools(["memory_write"]).
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage(
+          [
+            fauxToolCall(MEMORY_SEARCH_TOOL, { query: "deploy freeze" }),
+            fauxToolCall(ENABLE_TOOLS_TOOL, { groups: ["memory_write"] }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      },
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage("Coworker searched memory.");
+      },
+      // Turn 2 (operator in same thread): enables memory_write and saves a new memory.
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage(fauxToolCall(ENABLE_TOOLS_TOOL, { groups: ["memory_write"] }), {
+          stopReason: "toolUse",
+        });
+      },
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage(
+          fauxToolCall(MEMORY_SAVE_TOOL, {
+            id: "mem_lazy_op",
+            kind: "convention",
+            provenance: "operator_stated",
+            title: "Release window",
+            body: "Releases run Tuesday through Thursday.",
+          }),
+          { stopReason: "toolUse" },
+        );
+      },
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage("Operator saved memory.");
+      },
+      // Turn 3 (non-operator in same thread after operator enabled memory_write): mutation is still rejected.
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage(fauxToolCall(MEMORY_FORGET_TOOL, { id: "mem_lazy_op" }), {
+          stopReason: "toolUse",
+        });
+      },
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage("Coworker forget rejected.");
+      },
+    ]);
+
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const modelId = faux.provider.getModels()[0]!.id;
+
+    // Intentionally omit memoryDir so no curated Markdown files exist.
+    const backend = await DurableAgentBackend.fromStorage(workspace, new MemoryStorage(), models, {
+      modelSelection: { model: { provider: faux.provider.id, modelId }, thinkingLevel: "off" },
+      operatorUserIds: new Set(["U0OPERATOR"]),
+      lazyTools: true,
+    });
+
+    try {
+      backend.memoryStore.save({
+        id: "mem_freeze",
+        kind: "convention",
+        provenance: "operator_stated",
+        title: "Deploy freeze",
+        body: "No production deploys on Fridays.",
+        createdBy: LOCAL_OPERATOR_ID,
+      });
+
+      // Turn 1: non-operator uses memory_search immediately without enable_tools.
+      expect(
+        await backend.run({
+          conversationId: "C1:mem-shared",
+          requesterId: "U0COWORKER",
+          prompt: "What is our deploy freeze convention?",
+        }),
+      ).toBe("Coworker searched memory.");
+
+      const nonOpTools = getCurrentTools(observedContexts[0]!.messages).map((t) => t.name);
+      expect(nonOpTools).toContain(MEMORY_SEARCH_TOOL);
+      expect(nonOpTools).not.toContain(MEMORY_SAVE_TOOL);
+      expect(nonOpTools).not.toContain(MEMORY_FORGET_TOOL);
+      expect(nonOpTools).not.toContain(MEMORY_UPDATE_CURATED_TOOL);
+
+      const nonOpPrompt = getCurrentSystemPrompt(observedContexts[0]!.messages);
+      expect(nonOpPrompt).toContain("<team_memory>");
+      expect(nonOpPrompt).toContain("memory_search");
+      expect(nonOpPrompt).toContain("conventions");
+      expect(nonOpPrompt).not.toContain("<curated_memory_data>");
+      expect(nonOpPrompt).not.toContain("`memory_write`");
+
+      const searchResult = observedContexts[1]!.messages.find(
+        (m) => m.role === "toolResult" && m.toolName === MEMORY_SEARCH_TOOL,
+      );
+      expect(searchResult?.role === "toolResult" && searchResult.isError).toBe(false);
+      const searchText =
+        searchResult?.role === "toolResult" && searchResult.content[0]?.type === "text"
+          ? searchResult.content[0].text
+          : "";
+      expect(searchText).toContain("No production deploys on Fridays.");
+
+      const enableErr = observedContexts[1]!.messages.find(
+        (m) => m.role === "toolResult" && m.toolName === ENABLE_TOOLS_TOOL,
+      );
+      expect(enableErr?.role === "toolResult" && enableErr.isError).toBe(true);
+      const enableErrText =
+        enableErr?.role === "toolResult" && enableErr.content[0]?.type === "text"
+          ? enableErr.content[0].text
+          : "";
+      const parsedErr = JSON.parse(enableErrText) as { available_groups: string[] };
+      expect(parsedErr.available_groups).not.toContain("memory_write");
+
+      // Turn 2: operator sees memory_write in prompt, lazy-loads it, and saves a memory.
+      expect(
+        await backend.run({
+          conversationId: "C1:mem-shared",
+          requesterId: "U0OPERATOR",
+          prompt: "Record the release window.",
+        }),
+      ).toBe("Operator saved memory.");
+
+      const opPrompt = getCurrentSystemPrompt(observedContexts[2]!.messages);
+      expect(opPrompt).toContain("`memory_write`");
+      const opToolsAfterEnable = getCurrentTools(observedContexts[3]!.messages).map((t) => t.name);
+      expect(opToolsAfterEnable).toContain(MEMORY_SAVE_TOOL);
+      expect(opToolsAfterEnable).toContain(MEMORY_FORGET_TOOL);
+      expect(opToolsAfterEnable).toContain(MEMORY_UPDATE_CURATED_TOOL);
+      expect(backend.memoryStore.get("mem_lazy_op")?.body).toBe(
+        "Releases run Tuesday through Thursday.",
+      );
+
+      // Turn 3: non-operator on the shared thread still cannot mutate memory even after operator attached memory_write.
+      expect(
+        await backend.run({
+          conversationId: "C1:mem-shared",
+          requesterId: "U0COWORKER",
+          prompt: "Forget the release window.",
+        }),
+      ).toBe("Coworker forget rejected.");
+
+      const forgetResult = observedContexts[6]!.messages
+        .filter((m) => m.role === "toolResult" && m.toolName === MEMORY_FORGET_TOOL)
+        .at(-1);
+      expect(forgetResult?.role === "toolResult" && forgetResult.isError).toBe(true);
+      const forgetText =
+        forgetResult?.role === "toolResult" && forgetResult.content[0]?.type === "text"
+          ? forgetResult.content[0].text
+          : "";
+      expect(forgetText).toContain("Unauthorized");
+      expect(backend.memoryStore.get("mem_lazy_op")).not.toBeNull();
     } finally {
       await backend.close();
     }

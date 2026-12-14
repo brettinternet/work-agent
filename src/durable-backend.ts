@@ -493,7 +493,12 @@ export class DurableAgentBackend implements AgentBackend {
     if (lazyTools) {
       registry.install(
         toolGroupsExtension(toolCatalog, {
-          isOperator: (conversationId) => resolveOperatorTurn(conversationId).isOperator,
+          isOperator: (conversationId) => {
+            if (!conversationId || !activeTurnsRef) return false;
+            const turn = activeTurnsRef.get(conversationId);
+            if (!turn) return false;
+            return turn.requesterId === LOCAL_OPERATOR_ID || operatorUserIds.has(turn.requesterId);
+          },
         }),
       );
     }

@@ -12,12 +12,22 @@ import {
 import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import type { ToolUseKind } from "../src/agent.ts";
+import { AGENT_LOGS_TOOL } from "../src/agent-logs.ts";
 import { AUTOMATION_TOOL } from "../src/automation-tool.ts";
 import { DIRECT_MESSAGE_TOOL } from "../src/direct-message-tool.ts";
 import { DurableAgentBackend } from "../src/durable-backend.ts";
 import { ESCALATE_TO_OPERATOR_TOOL } from "../src/escalation.ts";
 import { GITHUB_PR_TOOL, githubPrReader } from "../src/github-pr-tool.ts";
 import { type DiscoveredMcpTool, McpContextProvider } from "../src/mcp-context.ts";
+import {
+  MEMORY_FORGET_TOOL,
+  MEMORY_READ_CURATED_TOOL,
+  MEMORY_READ_TOOL_NAMES,
+  MEMORY_SAVE_TOOL,
+  MEMORY_SEARCH_TOOL,
+  MEMORY_UPDATE_CURATED_TOOL,
+  MEMORY_WRITE_TOOL_NAMES,
+} from "../src/memory-tools.ts";
 import { SCHEDULE_TOOL } from "../src/schedule-tool.ts";
 import { THREAD_HISTORY_TOOL } from "../src/thread-history-tool.ts";
 import { buildToolCatalog, ENABLE_TOOLS_TOOL } from "../src/tool-groups.ts";
@@ -140,6 +150,9 @@ describe("buildToolCatalog", () => {
       AUTOMATION_TOOL,
       GITHUB_PR_TOOL,
       ESCALATE_TO_OPERATOR_TOOL,
+      ...MEMORY_READ_TOOL_NAMES,
+      ...MEMORY_WRITE_TOOL_NAMES,
+      AGENT_LOGS_TOOL,
       ENABLE_TOOLS_TOOL,
       ...mcpRefs.map((ref) => ref.localName),
     ];
@@ -152,6 +165,7 @@ describe("buildToolCatalog", () => {
       "ls",
       "git_inspect",
       THREAD_HISTORY_TOOL,
+      ...MEMORY_READ_TOOL_NAMES,
       ENABLE_TOOLS_TOOL,
     ]);
     expect(catalog.groups.map((g) => g.id)).toEqual([
@@ -162,19 +176,53 @@ describe("buildToolCatalog", () => {
       "automations",
       "direct_message",
       "escalation",
+      "memory_write",
+      "ops",
       "mcp_linear",
       "mcp_docs_hub",
     ]);
+    expect(catalog.groupById.get("memory_write")).toMatchObject({
+      id: "memory_write",
+      operatorOnly: true,
+      tools: [...MEMORY_WRITE_TOOL_NAMES],
+    });
     expect(catalog.groupById.get("mcp_linear")?.tools).toEqual([
       "mcp_linear_get_issue",
       "linear_list_issues",
     ]);
     expect(catalog.groupById.get("mcp_docs_hub")?.summary).toContain("(+1 more)");
 
-    const prompt = catalog.renderCatalogPrompt();
-    expect(prompt).toContain("`github`");
-    expect(prompt).toContain("`mcp_linear`");
-    expect(prompt).toContain("`mcp_docs_hub`");
+    expect(catalog.resolveGroups(["memory_write"], { isOperator: false })).toEqual({
+      tools: [],
+      unknown: ["memory_write"],
+      matchedGroups: [],
+    });
+    expect(catalog.resolveGroups(["memory_write"], { isOperator: true })).toEqual({
+      tools: [...MEMORY_WRITE_TOOL_NAMES],
+      unknown: [],
+      matchedGroups: ["memory_write"],
+    });
+    const nonOperatorAll = catalog.resolveGroups(["all"], { isOperator: false });
+    expect(nonOperatorAll.tools).toContain(MEMORY_SEARCH_TOOL);
+    expect(nonOperatorAll.tools).toContain(MEMORY_READ_CURATED_TOOL);
+    expect(nonOperatorAll.tools).not.toContain(MEMORY_SAVE_TOOL);
+    expect(nonOperatorAll.tools).not.toContain(MEMORY_FORGET_TOOL);
+    expect(nonOperatorAll.tools).not.toContain(MEMORY_UPDATE_CURATED_TOOL);
+    expect(nonOperatorAll.tools).not.toContain(AGENT_LOGS_TOOL);
+    expect(nonOperatorAll.matchedGroups).not.toContain("memory_write");
+    expect(nonOperatorAll.matchedGroups).not.toContain("ops");
+
+    const operatorPrompt = catalog.renderCatalogPrompt({ isOperator: true });
+    expect(operatorPrompt).toContain("`github`");
+    expect(operatorPrompt).toContain("`memory_write`");
+    expect(operatorPrompt).toContain("`ops`");
+    expect(operatorPrompt).toContain("`mcp_linear`");
+    expect(operatorPrompt).toContain("`mcp_docs_hub`");
+
+    const nonOperatorPrompt = catalog.renderCatalogPrompt({ isOperator: false });
+    expect(nonOperatorPrompt).toContain("`github`");
+    expect(nonOperatorPrompt).not.toContain("`memory_write`");
+    expect(nonOperatorPrompt).not.toContain("`ops`");
   });
 
   test("omits unconfigured groups and rejects unknown or disabled group IDs", () => {
@@ -297,7 +345,7 @@ describe("DurableAgentBackend lazy tool-group loading", () => {
       // enable_tools is counted as local; github_pr and mcp_linear_get_issue are research.
       expect(toolKinds).toEqual(["local", "research", "research"]);
 
-      // Turn 1 step 1: strictly core + enable_tools, significantly fewer than all configured tools.
+      // Turn 1 step 1: strictly core (including read-only memory recall) + enable_tools, significantly fewer than all configured tools.
       const initialTools = toolNames(observedContexts[0]!);
       expect(initialTools).toEqual([
         "read",
@@ -306,6 +354,7 @@ describe("DurableAgentBackend lazy tool-group loading", () => {
         "ls",
         "git_inspect",
         THREAD_HISTORY_TOOL,
+        ...MEMORY_READ_TOOL_NAMES,
         ENABLE_TOOLS_TOOL,
       ]);
       expect(initialTools.length).toBeLessThan(backend.toolCatalog.allTools.length);
@@ -315,6 +364,8 @@ describe("DurableAgentBackend lazy tool-group loading", () => {
       expect(initialPrompt).toContain("`github`");
       expect(initialPrompt).toContain("`mcp_linear`");
       expect(initialPrompt).toContain("`mcp_docs`");
+      expect(initialPrompt).not.toContain("`memory_write`");
+      expect(initialPrompt).not.toContain("`ops`");
 
       // Turn 1 step 2: only requested groups were activated; unrequested groups remain hidden.
       const activatedTools = toolNames(observedContexts[1]!);
@@ -461,16 +512,20 @@ describe("DurableAgentBackend lazy tool-group loading", () => {
         "schedules",
         "direct_message",
         "visuals",
-        "memory",
       ]);
       // Fail-closed: mixed valid + invalid call must not activate `schedules`.
       expect(toolNames(observedContexts[1]!)).not.toContain(SCHEDULE_TOOL);
 
-      // After enable_tools(['all']) in read-only mode: edit/write are still absent.
+      // After enable_tools(['all']) in read-only mode: edit/write and operator-only tools are still absent.
       const afterAllTools = toolNames(observedContexts[2]!);
       expect(afterAllTools).not.toContain("edit");
       expect(afterAllTools).not.toContain("write");
       expect(afterAllTools).not.toContain("git_inspect");
+      expect(afterAllTools).not.toContain(MEMORY_SAVE_TOOL);
+      expect(afterAllTools).not.toContain(MEMORY_FORGET_TOOL);
+      expect(afterAllTools).not.toContain(MEMORY_UPDATE_CURATED_TOOL);
+      expect(afterAllTools).not.toContain(AGENT_LOGS_TOOL);
+      expect(afterAllTools).toContain(MEMORY_SEARCH_TOOL);
       expect(afterAllTools).toContain(GITHUB_PR_TOOL);
       expect(afterAllTools).toContain(DIRECT_MESSAGE_TOOL);
 
