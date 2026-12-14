@@ -1,11 +1,11 @@
 ---
 id: SDB-92
 title: Add dedicated Slack channel mode with generous thread routing and catch-up
-status: todo
+status: in-progress
 priority: medium
 labels: [slack, product, ux]
 created: 2026-12-14T17:34:07Z
-updated: 2026-12-14T17:35:16Z
+updated: 2026-12-14T17:36:33Z
 ---
 
 In a dedicated channel where the bot is the primary participant (for example #brett-work-agent), requiring @bot on every top-level prompt and applying the conservative shared-channel REQUEST allowlist adds unnecessary friction. slack-app-manifest.yaml already subscribes to message.channels and message.groups and grants the required history/write scopes, so no Slack app manifest change is needed.
