@@ -1,11 +1,11 @@
 ---
 id: SDB-91
 title: Split memory read/write tool groups and add memory recall prompt guidance
-status: todo
+status: in-progress
 priority: medium
 labels: [memory, security]
 created: 2026-12-14T17:11:20Z
-updated: 2026-12-14T17:11:20Z
+updated: 2026-12-14T17:13:00Z
 ---
 
 All five MEMORY_TOOL_NAMES currently live in a single lazy "memory" tool group in src/tool-groups.ts. That forces an extra enable_tools(["memory"]) round-trip before the agent can search team memory, exposes operator-only write tools (memory_save, memory_forget, memory_update_curated) to non-operators once enabled, and provides no prompt guidance to consult memory_search when curated Markdown files do not yet exist.
