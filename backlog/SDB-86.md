@@ -1,12 +1,12 @@
 ---
 id: SDB-86
 title: Add operator-only redacted agent_logs tool and opt-in SSRF-safe web_fetch
-status: todo
+status: in-progress
 priority: low
 labels: [security, ops]
 blocked_by: [SDB-88]
 created: 2026-12-13T17:36:25Z
-updated: 2026-12-14T16:55:34Z
+updated: 2026-12-14T16:58:20Z
 ---
 
 Two focused utility tools for operator self-diagnosis and reading pasted documentation links in Slack, registered via `pi-durable` `defineTool` and exposed through `src/tool-groups.ts`:
