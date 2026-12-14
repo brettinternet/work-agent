@@ -13,7 +13,7 @@ import { AUTOMATION_TOOL } from "./automation-tool.ts";
 import { DIRECT_MESSAGE_TOOL } from "./direct-message-tool.ts";
 import { ESCALATE_TO_OPERATOR_TOOL } from "./escalation.ts";
 import { GITHUB_PR_TOOL } from "./github-pr-tool.ts";
-import { MEMORY_TOOL_NAMES } from "./memory-tools.ts";
+import { MEMORY_READ_TOOL_NAMES, MEMORY_WRITE_TOOL_NAMES } from "./memory-tools.ts";
 import { SCHEDULE_TOOL } from "./schedule-tool.ts";
 import { THREAD_HISTORY_TOOL } from "./thread-history-tool.ts";
 import { VISUAL_TOOL } from "./visuals.ts";
@@ -43,6 +43,7 @@ const CORE_TOOL_NAMES = new Set([
   "write",
   "git_inspect",
   THREAD_HISTORY_TOOL,
+  ...MEMORY_READ_TOOL_NAMES,
   ENABLE_TOOLS_TOOL,
 ]);
 
@@ -91,10 +92,11 @@ const STATIC_GROUPS: ReadonlyArray<ToolGroupSpec> = [
     tools: [ESCALATE_TO_OPERATOR_TOOL],
   },
   {
-    id: "memory",
+    id: "memory_write",
     summary:
-      "Search durable team memory (facts, conventions, projects, people) and manage operator-curated memory",
-    tools: [...MEMORY_TOOL_NAMES],
+      "Create, update, or delete durable team memory items and operator-curated Markdown files (restricted to configured operators)",
+    tools: [...MEMORY_WRITE_TOOL_NAMES],
+    operatorOnly: true,
   },
   {
     id: "ops",
@@ -134,7 +136,7 @@ export interface ToolCatalog {
     options?: { exclude?: ReadonlySet<string>; isOperator?: boolean },
   ): ToolGroupResolution;
   /** Renders a compact system-prompt catalog of lazy tool groups. */
-  renderCatalogPrompt(): string;
+  renderCatalogPrompt(options?: { isOperator?: boolean }): string;
 }
 
 export function buildToolCatalog(
@@ -275,11 +277,13 @@ export function buildToolCatalog(
         matchedGroups: [...new Set(matchedGroups)],
       };
     },
-    renderCatalogPrompt() {
-      if (groups.length === 0) return "";
+    renderCatalogPrompt(options) {
+      const allowOperatorOnly = options?.isOperator !== false;
+      const visibleGroups = groups.filter((group) => allowOperatorOnly || !group.operatorOnly);
+      if (visibleGroups.length === 0) return "";
       const lines = [
         `Optional tool groups are lazy-loaded to keep turns fast. Call \`${ENABLE_TOOLS_TOOL}\` with one or more group IDs below when a request needs them (they attach immediately on the next step):`,
-        ...groups.map((group) => `- \`${group.id}\`: ${group.summary}`),
+        ...visibleGroups.map((group) => `- \`${group.id}\`: ${group.summary}`),
       ];
       return lines.join("\n");
     },
@@ -362,10 +366,19 @@ export function toolGroupsExtension(
   catalog: ToolCatalog,
   options?: EnableToolsOptions,
 ): Extension<ToolRegistration<any, any>> {
-  const prompt = catalog.renderCatalogPrompt();
   return defineExtension({
     name: "slack-tool-groups",
-    sections: prompt ? [section("tool_groups", () => prompt)] : [],
+    sections:
+      catalog.groups.length > 0
+        ? [
+            section("tool_groups", (input) => {
+              const isOperator = options?.isOperator
+                ? options.isOperator(input.conversationId)
+                : true;
+              return catalog.renderCatalogPrompt({ isOperator }) || undefined;
+            }),
+          ]
+        : [],
     tools: [createEnableToolsTool(catalog, options)],
   });
 }
