@@ -74,7 +74,7 @@ export function lastUserTimestamp(view: ContextView): number | null {
     if (!UserEntry.is(entry)) continue;
     const ts = entry.model?.[0]?.timestamp;
     if (typeof ts === "number" && Number.isFinite(ts) && ts > 0) {
-      latest = ts;
+      latest = latest === null ? ts : Math.max(latest, ts);
     }
   }
   return latest;
