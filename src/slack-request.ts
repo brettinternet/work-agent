@@ -27,6 +27,7 @@ import {
   conversationId,
   DEDICATED_CHANNEL_REPLY_GUIDANCE,
   DEDICATED_CHANNEL_REPLY_LIMIT,
+  DM_REPLY_GUIDANCE,
   HELP_MESSAGE,
   needsChannelSummary,
   parseSlackCommand,
@@ -378,15 +379,15 @@ export class SlackRequestPipeline {
     const channelReply = !message.directMessage;
     const dedicatedChannel = Boolean(message.dedicatedChannel);
     const replyLimit = dedicatedChannel ? DEDICATED_CHANNEL_REPLY_LIMIT : CHANNEL_REPLY_LIMIT;
-    const replyGuidance = dedicatedChannel
-      ? DEDICATED_CHANNEL_REPLY_GUIDANCE
-      : CHANNEL_REPLY_GUIDANCE;
+    const replyGuidance = !channelReply
+      ? DM_REPLY_GUIDANCE
+      : dedicatedChannel
+        ? DEDICATED_CHANNEL_REPLY_GUIDANCE
+        : CHANNEL_REPLY_GUIDANCE;
     const request = {
       conversationId: id,
       requesterId: message.requesterId,
-      prompt: channelReply
-        ? [message.prompt.trim(), replyGuidance].filter(Boolean).join("\n\n")
-        : message.prompt,
+      prompt: [message.prompt.trim(), replyGuidance].filter(Boolean).join("\n\n"),
       ...(attachments.length > 0 ? { attachments } : {}),
       ...(message.budget ? { budget: message.budget } : {}),
       context: buildSlackRequestContext(this.deps, message),

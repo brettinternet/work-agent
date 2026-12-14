@@ -19,14 +19,22 @@ const SUMMARY_UNAVAILABLE = "The full response is long, so it is attached as a f
 const LONG_REPLY_FAILED =
   "The response was too long to post here, and attaching it as a file failed. Ask for a shorter answer or try again.";
 
-/** Per-request guidance for shared channels; DMs keep the backend's default style. */
+const SLACK_FORMAT_GUIDANCE =
+  "Format for Slack: no Markdown `#` headings or pipe tables (use `*bold*` lead-ins, flat bullets, a short code block, or a visual instead), bare URLs instead of `[text](url)`, and no closing offers unless genuinely blocked.";
+
+/** Per-request guidance for Slack DMs. */
+export const DM_REPLY_GUIDANCE = `<slack-delivery>
+This is a Slack DM. Be concise and easy to scan: lead with the answer, scale detail to the ask, and skip pleasantries or tool narration. ${SLACK_FORMAT_GUIDANCE}
+</slack-delivery>`;
+
+/** Per-request guidance for shared channels. */
 export const CHANNEL_REPLY_GUIDANCE = `<slack-delivery>
-This is a shared Slack channel thread. Reply in about 50–100 words: lead with the answer, then only the important caveat and next step. Skip routine reports, repeated context, and tool narration. Write extensive detail only when requested or genuinely necessary; a reply over ${CHANNEL_REPLY_LIMIT.toLocaleString("en-US")} characters is posted as a short summary with the full text attached as a file.
+This is a shared Slack channel thread. Reply in about 50–100 words: lead with the answer, then only the important caveat and next step. Skip routine reports, repeated context, and tool narration. ${SLACK_FORMAT_GUIDANCE} Write extensive detail only when requested or genuinely necessary; a reply over ${CHANNEL_REPLY_LIMIT.toLocaleString("en-US")} characters is posted as a short summary with the full text attached as a file.
 </slack-delivery>`;
 
 /** Per-request guidance for dedicated channels where the bot is the primary host. */
 export const DEDICATED_CHANNEL_REPLY_GUIDANCE = `<slack-delivery>
-This is your dedicated Slack channel where you are the primary host rather than a guest in a shared channel. Give clear, direct answers scaled to the question—concise for quick asks and thorough when detail helps—without routine status filler or tool narration. A reply over ${DEDICATED_CHANNEL_REPLY_LIMIT.toLocaleString("en-US")} characters is posted as a summary with the full text attached as a file.
+This is your dedicated Slack channel where you are the primary host rather than a guest in a shared channel. Give clear, direct answers scaled to the question—concise for quick asks and thorough when detail helps—without routine status filler or tool narration. ${SLACK_FORMAT_GUIDANCE} A reply over ${DEDICATED_CHANNEL_REPLY_LIMIT.toLocaleString("en-US")} characters is posted as a summary with the full text attached as a file.
 </slack-delivery>`;
 
 export const HELP_MESSAGE = `Work Agent commands:
@@ -250,6 +258,7 @@ export function channelSummaryPrompt(response: string, dedicated = false): strin
   return [
     `Summarize the following response for a ${scope} Slack channel in at most ${target} characters.`,
     "Lead with the answer, then any material caveat and next step, so readers need not open the attached file.",
+    "Format for Slack: use *bold* lead-ins and flat bullets where helpful; never use Markdown # headings, pipe tables, or [text](url) links.",
     "Do not mention the file or use tools. Reply with only the summary.",
     "",
     "<response>",
@@ -313,20 +322,50 @@ export function escapeSlackText(
   });
 }
 
-/** Escapes untrusted text and translates Markdown bold to Slack mrkdwn. */
+function stripMarkdownBoldOutsideCode(text: string): string {
+  return text
+    .split(/(`+[^`\n]*`+)/g)
+    .map((part, index) =>
+      index % 2 === 0
+        ? part.replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, "$1").replace(/__(?=\S)([^\n]*?\S)__/g, "$1")
+        : part,
+    )
+    .join("");
+}
+
+function formatSlackHeadingsAndBold(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => {
+      const heading = /^#{1,6}[ \t]+([^\n]+?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
+      if (heading?.[1]) {
+        const cleaned = stripMarkdownBoldOutsideCode(heading[1])
+          .replace(/^\*(?=\S)([^\n]*?\S)\*$/, "$1")
+          .trim();
+        return cleaned ? `*${cleaned}*` : "";
+      }
+      return line
+        .split(/(`+[^`\n]*`+)/g)
+        .map((part, index) =>
+          index % 2 === 0
+            ? part
+                .replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, "*$1*")
+                .replace(/__(?=\S)([^\n]*?\S)__/g, "*$1*")
+            : part,
+        )
+        .join("");
+    })
+    .join("\n");
+}
+
+/** Escapes untrusted text and translates Markdown bold and headings to Slack mrkdwn. */
 export function formatSlackText(
   text: string,
   allowedUserMentions: ReadonlySet<string> = new Set(),
 ): string {
   return escapeSlackText(text, allowedUserMentions)
-    .split(/(```[\s\S]*?```|`+[^`\n]*`+)/g)
-    .map((part, index) =>
-      index % 2 === 0
-        ? part
-            .replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, "*$1*")
-            .replace(/__(?=\S)([^\n]*?\S)__/g, "*$1*")
-        : part,
-    )
+    .split(/(```[\s\S]*?```)/g)
+    .map((part, index) => (index % 2 === 0 ? formatSlackHeadingsAndBold(part) : part))
     .join("");
 }
 

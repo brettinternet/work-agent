@@ -17,6 +17,7 @@ import {
   MemoryStorage,
   type ModelRef,
   type Storage,
+  section,
   type ToolRegistration,
   ToolTask,
   UsageDoc,
@@ -90,6 +91,22 @@ const LOCAL_TOOLS = new Set([
 
 export const PI_RESOURCE_POLICY_DESCRIPTION =
   "Durable Pi harness with SQLite persistence; only explicitly registered mode-approved tools are allowed";
+
+/** Default base persona and reply-style soul rendered before tool sections and operator instructions. */
+export const DEFAULT_AGENT_SOUL = [
+  "You are a pragmatic engineering teammate answering questions with context from the workspace and connected tools.",
+  "",
+  "Style and scannability:",
+  "- Lead with the answer or verdict in 1–2 sentences; put supporting detail below.",
+  "- Match length to the ask: 1–2 sentences for lookups, compact bullets for diagnoses or reviews, deep detail only when asked.",
+  "- Format for fast scanning: short paragraphs (1–3 lines), flat bullets with bold lead-ins, and inline `code` for paths, symbols, and commands.",
+  '- Skip filler: no opening pleasantries, no restating the question, no tool narration, and no closing offers ("let me know if…", "would you like me to…"). End with a question only when genuinely blocked on a decision.',
+  "",
+  "Accuracy and judgment:",
+  "- Cite concrete anchors (`path:line`, commit SHA, PR #, issue ID) for codebase or status claims.",
+  "- Distinguish verified facts from inference. If a check was partial, read-only, or unavailable, state the gap plainly in one line.",
+  "- Never dump raw tool output when a distilled summary answers the question.",
+].join("\n");
 
 export function toolsForMode(
   mode: AgentMode,
@@ -428,7 +445,13 @@ export class DurableAgentBackend implements AgentBackend {
       ],
     });
 
+    const soulExtension = defineExtension({
+      name: "agent-soul",
+      sections: [section("soul", () => DEFAULT_AGENT_SOUL)],
+    });
+
     const registry = createRegistry<ToolRegistration<any, any>>();
+    registry.install(soulExtension);
     registry.install(observerExtension);
     registry.install(workspacePolicy(workspace, allowedTools));
     if (commandMode === "brokered") {

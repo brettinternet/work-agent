@@ -19,6 +19,7 @@ import {
 } from "../src/agent.ts";
 import {
   AgentResponseError,
+  DEFAULT_AGENT_SOUL,
   DurableAgentBackend,
   prepareDurableInput,
 } from "../src/durable-backend.ts";
@@ -446,6 +447,48 @@ describe("Multi-provider pi-ai selection", () => {
     } finally {
       await store.storage.close(context);
       await store.release();
+    }
+  });
+
+  test("renders the built-in soul section first and layers operator instructions after tool sections", async () => {
+    const workspace = createTempDir("work-agent-durable-soul-");
+    let capturedKeys: string[] = [];
+    let capturedSections: Record<string, string | null> = {};
+    const setup = createFauxSetup([
+      (ctx) => {
+        const system = ctx.messages.find((message) => message.role === "system");
+        if (system && "sections" in system && system.sections) {
+          capturedKeys = Object.keys(system.sections);
+          capturedSections = system.sections;
+        }
+        return fauxAssistantMessage("Concise answer.");
+      },
+    ]);
+
+    const backend = await DurableAgentBackend.fromStorage(
+      workspace,
+      new MemoryStorage(),
+      setup.models,
+      {
+        modelSelection: setup.selection,
+        instructions: "Operator override: always include release SHA.",
+      },
+    );
+    try {
+      const reply = await backend.run({
+        conversationId: "dm:D_SOUL",
+        requesterId: "U1",
+        prompt: "What is the status?",
+      });
+      expect(reply).toBe("Concise answer.");
+      expect(capturedKeys[0]).toBe("soul");
+      expect(capturedKeys.at(-1)).toBe("instructions");
+      expect(capturedSections.soul).toContain(DEFAULT_AGENT_SOUL);
+      expect(capturedSections.instructions).toContain(
+        "Operator override: always include release SHA.",
+      );
+    } finally {
+      await backend.close();
     }
   });
 });

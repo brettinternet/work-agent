@@ -23,6 +23,7 @@ import {
   CHANNEL_REPLY_GUIDANCE,
   DEDICATED_CHANNEL_REPLY_GUIDANCE,
   DEDICATED_CHANNEL_REPLY_LIMIT,
+  DM_REPLY_GUIDANCE,
   SLACK_MESSAGE_LIMIT,
 } from "../src/messages.ts";
 import { ScheduleService } from "../src/schedules.ts";
@@ -208,6 +209,10 @@ function channelPrompt(prompt: string): string {
   return `${prompt}\n\n${CHANNEL_REPLY_GUIDANCE}`;
 }
 
+function dmPrompt(prompt: string): string {
+  return prompt ? `${prompt}\n\n${DM_REPLY_GUIDANCE}` : DM_REPLY_GUIDANCE;
+}
+
 function createAgent(
   run: ReturnType<typeof mock>,
   hasConversation?: (conversationId: string) => Promise<boolean>,
@@ -351,7 +356,7 @@ describe("SlackAgent transport", () => {
         {
           conversationId: "dm:D1",
           requesterId: "U_ALLOWED",
-          prompt: "offline dm",
+          prompt: dmPrompt("offline dm"),
           context: {
             sendDirectMessage: expect.any(Function),
             sendVisual: expect.any(Function),
@@ -697,7 +702,7 @@ describe("SlackAgent transport", () => {
           return { conversationId: request.conversationId, prompt: request.prompt };
         }),
       ).toEqual([
-        { conversationId: "dm:D1", prompt: "offline dm request" },
+        { conversationId: "dm:D1", prompt: dmPrompt("offline dm request") },
         { conversationId: "C1:1709999900.000100", prompt: channelPrompt("please check staging") },
         {
           conversationId: "C2:1709999970.000100",
@@ -1778,7 +1783,7 @@ describe("SlackAgent transport", () => {
       {
         conversationId: "dm:D1",
         requesterId: "U_ALLOWED",
-        prompt: "dm request",
+        prompt: dmPrompt("dm request"),
         context: {
           sendDirectMessage: expect.any(Function),
           sendVisual: expect.any(Function),
@@ -2968,7 +2973,7 @@ describe("SlackAgent transport", () => {
     expect(slack.chat.postMessage.mock.calls.every(([message]) => message.channel === "D1")).toBe(
       true,
     );
-    expect(run.mock.calls[0]?.[0]).toMatchObject({ prompt: "request" });
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ prompt: dmPrompt("request") });
 
     slack.chat.postMessage.mockClear();
     run.mockImplementation(async () => "word ".repeat(4_000));
@@ -3557,7 +3562,7 @@ describe("SlackAgent transport", () => {
       {
         conversationId: "dm:D1",
         requesterId: "U_ALLOWED",
-        prompt: "",
+        prompt: dmPrompt(""),
         attachments: [
           {
             kind: "image",

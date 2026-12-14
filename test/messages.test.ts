@@ -118,12 +118,35 @@ describe("Slack message helpers", () => {
     );
   });
 
-  test("formats Markdown bold as Slack mrkdwn without changing code", () => {
-    const markdown =
-      "Short answer: **Amp is better**; __Pi is flexible__.\n\n`**literal**`\n\n```md\n**also literal**\n```";
+  test("formats Markdown bold and headings as Slack mrkdwn without changing code", () => {
+    const markdown = [
+      "## **Summary** ##",
+      "### Check `src/messages.ts` in C#",
+      "Short answer: **Amp is better**; __Pi is flexible__.",
+      "#123 stays literal",
+      "",
+      "``**literal**``",
+      "",
+      "```md",
+      "## Not a heading",
+      "**also literal**",
+      "```",
+    ].join("\n");
 
     expect(formatSlackText(markdown)).toBe(
-      "Short answer: *Amp is better*; *Pi is flexible*.\n\n`**literal**`\n\n```md\n**also literal**\n```",
+      [
+        "*Summary*",
+        "*Check `src/messages.ts` in C#*",
+        "Short answer: *Amp is better*; *Pi is flexible*.",
+        "#123 stays literal",
+        "",
+        "``**literal**``",
+        "",
+        "```md",
+        "## Not a heading",
+        "**also literal**",
+        "```",
+      ].join("\n"),
     );
   });
 
