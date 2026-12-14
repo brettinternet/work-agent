@@ -1,11 +1,11 @@
 ---
 id: SDB-90
 title: Add conversation-scoped transcript recall tools (history_recall, history_read)
-status: in-progress
+status: done
 priority: medium
 labels: [memory, architecture]
 created: 2026-12-14T17:10:49Z
-updated: 2026-12-14T17:21:18Z
+updated: 2026-12-14T17:25:41Z
 ---
 
 DMs and local CLI sessions cannot use slack_thread_history (which is disabled for dm: conversations), and long Slack threads lose earlier tool outputs and turns once pi-durable compacts the conversation.
