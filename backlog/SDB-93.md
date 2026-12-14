@@ -6,7 +6,7 @@ priority: medium
 labels: [slack, security, cli]
 blocked_by: [SDB-92]
 created: 2026-12-14T17:34:32Z
-updated: 2026-12-14T17:46:54Z
+updated: 2026-12-14T17:59:16Z
 ---
 
 Operators need to provision a dedicated Slack channel created by the bot and manage its membership, topic, and purpose from both the local CLI and Slack without manually copying IDs or exposing channel administration to non-operator coworkers.
@@ -51,8 +51,13 @@ Affected files: src/slack-channel-admin.ts, src/slack.ts, src/slack-transport.ts
 
 ## Acceptance criteria
 
-- [ ] Slack transport provides validated channel-admin operations (create, members, invite, kick, setTopic, setPurpose) with hard dedicatedChannelIds scoping on mutations/reads, audit logging, refusal to kick operators or the bot itself, invite warnings when target users are outside SLACK_ALLOWED_USER_IDS, and actionable errors on Slack restricted_action or no_permission.
-- [ ] Local CLI and control protocol expose work-agent channel create|members|invite|kick|topic|purpose (defaulting create to private channels) alongside existing channel leave, without requiring an LLM turn.
-- [ ] A new operatorOnly: true lazy tool group (channel_admin) exposes slack_channel_admin (members, invite, kick, set_topic, set_purpose; never create) strictly to SLACK_OPERATOR_USER_IDS and local operators via AgentConversationContext with a per-request mutation cap (max 5), keeping AgentBackend decoupled from Slack.
-- [ ] README.md documents the channel CLI subcommands, operator-only tool group, private-channel recommendation, and Slack Channel Manager / restricted_action caveat.
-- [ ] Unit and integration tests cover operator-only tool visibility and fail-closed authorization, dedicated-channel scoping, operator/self kick guards, allowlist warnings, Slack error mapping, per-request limits, and CLI/control round-trips, and task ci passes.
+- [x] Slack transport provides validated channel-admin operations (create, members, invite, kick, setTopic, setPurpose) with hard dedicatedChannelIds scoping on mutations/reads, audit logging, refusal to kick operators or the bot itself, invite warnings when target users are outside SLACK_ALLOWED_USER_IDS, and actionable errors on Slack restricted_action or no_permission.
+      Evidence: Implemented src/slack-channel-admin.ts and SlackAgent methods (createChannel, listChannelMembers, inviteChannelMember, kickChannelMember, setChannelTopic, setChannelPurpose) with hard SLACK_DEDICATED_CHANNEL_IDS scoping, channel_admin audit logging in src/log.ts, bot-self and operator kick refusal, allowlist warnings, and actionable Slack error mapping (restricted_action, no_permission, etc.). Verified by test/slack.test.ts.
+- [x] Local CLI and control protocol expose work-agent channel create|members|invite|kick|topic|purpose (defaulting create to private channels) alongside existing channel leave, without requiring an LLM turn.
+      Evidence: Added channel-create|members|invite|kick|topic|purpose protocol requests and Zod payload schemas in src/local-protocol.ts, LocalControlServer handlers in src/local-control.ts, application wiring in src/application.ts, and work-agent channel CLI subcommands (create defaulting to private) in src/local-cli.ts alongside unrestricted channel leave. Verified by test/local-control.test.ts and test/local-cli.test.ts.
+- [x] A new operatorOnly: true lazy tool group (channel_admin) exposes slack_channel_admin (members, invite, kick, set_topic, set_purpose; never create) strictly to SLACK_OPERATOR_USER_IDS and local operators via AgentConversationContext with a per-request mutation cap (max 5), keeping AgentBackend decoupled from Slack.
+      Evidence: Added operatorOnly: true lazy tool group channel_admin in src/tool-groups.ts and slack_channel_admin tool (members, invite, kick, set_topic, set_purpose; no create) in src/channel-admin-tool.ts, wired through AgentConversationContext (src/agent.ts, src/durable-backend.ts, src/slack-transport.ts) only for operators when dedicatedChannelIds is non-empty with a 5-mutation per-request cap and no Slack coupling in AgentBackend. Verified by test/tool-groups.test.ts and test/slack.test.ts.
+- [x] README.md documents the channel CLI subcommands, operator-only tool group, private-channel recommendation, and Slack Channel Manager / restricted_action caveat.
+      Evidence: Documented channel CLI subcommands, operator-only channel_admin lazy tool group, private-channel default recommendation, and Slack Channel Manager / restricted_action caveat in README.md.
+- [x] Unit and integration tests cover operator-only tool visibility and fail-closed authorization, dedicated-channel scoping, operator/self kick guards, allowlist warnings, Slack error mapping, per-request limits, and CLI/control round-trips, and task ci passes.
+      Evidence: Added unit and integration tests in test/slack.test.ts, test/tool-groups.test.ts, test/local-control.test.ts, and test/local-cli.test.ts; task ci passed (security, biome, shellcheck, prettier, tsc --noEmit, config checks, 556 pass / 0 fail across 42 test files).
