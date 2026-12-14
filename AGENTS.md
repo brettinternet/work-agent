@@ -21,6 +21,7 @@
 - Work in the current checkout unless the user explicitly requests a branch or worktree.
 - Use `gh` for GitHub operations.
 - Do not push or open a pull request without explicit instruction.
+- Never commit private hostnames, local paths, or machine-specific system details to git.
 
 ## Scope
 
