@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { type AgentBackend, QueuedAgentBackend } from "../src/agent.ts";
 import {
   type AgentMode,
+  defaultLogDirectory,
   defaultMemoryDir,
   defaultSocketPath,
   loadConfig,
@@ -95,6 +96,8 @@ describe("loadConfig", () => {
       sessionDir: undefined,
       durableStateDir: resolveDurableStateDir(valid),
       memoryDir: defaultMemoryDir(),
+      logDir: defaultLogDirectory(),
+      webFetch: { enabled: false },
       maxActiveSessions: 32,
       sessionIdleMs: 3_600_000,
       healthHost: "127.0.0.1",

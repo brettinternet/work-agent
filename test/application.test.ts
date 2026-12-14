@@ -79,6 +79,8 @@ function config(): Config {
     sessionDir: undefined,
     durableStateDir: join(tmpdir(), `work-agent-application-${process.pid}`, "durable"),
     memoryDir: join(tmpdir(), `work-agent-application-${process.pid}`, "memory"),
+    logDir: join(tmpdir(), `work-agent-application-${process.pid}`, "logs"),
+    webFetch: { enabled: false },
     maxActiveSessions: 32,
     sessionIdleMs: 3_600_000,
     healthHost: "127.0.0.1",

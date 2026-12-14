@@ -137,6 +137,8 @@ async function defaultBackend(
     instructions: config.instructions,
     stateDir: config.durableStateDir,
     memoryDir: config.memoryDir,
+    logDir: config.logDir,
+    webFetch: config.webFetch,
     operatorUserIds: config.operatorUserIds,
     modelSelection: config.modelSelection,
     commandMode: config.agentCommandMode,

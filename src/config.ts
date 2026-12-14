@@ -12,6 +12,7 @@ import {
 } from "./escalation.ts";
 import { loadMcpConfig, type McpConfig } from "./mcp-context.ts";
 import { type ModelSelection, resolveModelSelection } from "./models.ts";
+import { validateAllowedDomainPattern } from "./web-fetch.ts";
 
 export type AgentMode = "read-only" | "read-write";
 export type AgentCommandMode = "off" | "brokered";
@@ -42,6 +43,11 @@ export interface Config {
   sessionDir?: string;
   durableStateDir: string;
   memoryDir: string;
+  logDir: string;
+  webFetch: {
+    enabled: boolean;
+    allowedDomains?: string[];
+  };
   maxActiveSessions: number;
   sessionIdleMs: number;
   healthHost: string;
@@ -138,6 +144,10 @@ export function resolveDurableStateDir(
 
 export function defaultMemoryDir(): string {
   return join(homedir(), ".config", "work-agent", "memory");
+}
+
+export function defaultLogDirectory(home = homedir()): string {
+  return join(home, "Library", "Logs", "work-agent");
 }
 
 function canonicalPotentialPathSync(path: string): string {
@@ -263,6 +273,17 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
   const configuredSessionDir = environment.WORK_AGENT_SESSION_DIR?.trim();
   const configuredMemoryDir = optional(environment, "WORK_AGENT_MEMORY_DIR");
   const memoryDir = configuredMemoryDir ? resolve(configuredMemoryDir) : defaultMemoryDir();
+  const configuredLogDir = optional(environment, "WORK_AGENT_LOG_DIR");
+  const logDir = configuredLogDir ? resolve(configuredLogDir) : defaultLogDirectory();
+  const webFetchEnabled = optionalBoolean(environment, "WORK_AGENT_WEB_FETCH_ENABLED", false);
+  const rawWebFetchAllowedDomains = optional(environment, "WORK_AGENT_WEB_FETCH_ALLOWED_DOMAINS");
+  const webFetchAllowedDomains = rawWebFetchAllowedDomains
+    ? rawWebFetchAllowedDomains
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+        .map(validateAllowedDomainPattern)
+    : undefined;
   const socketPath =
     optional(environment, "WORK_AGENT_SOCKET_PATH") ?? defaultSocketPath(environment);
 
@@ -317,6 +338,15 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     isInsideOrEqualDir(canonicalPotentialPathSync(memoryDir), realpathSync(workspace))
   ) {
     throw new Error("WORK_AGENT_MEMORY_DIR must be outside WORK_AGENT_CWD");
+  }
+  if (configuredLogDir && !isAbsolute(configuredLogDir)) {
+    throw new Error("WORK_AGENT_LOG_DIR must be an absolute path");
+  }
+  if (
+    configuredLogDir &&
+    isInsideOrEqualDir(canonicalPotentialPathSync(logDir), realpathSync(workspace))
+  ) {
+    throw new Error("WORK_AGENT_LOG_DIR must be outside WORK_AGENT_CWD");
   }
   if (!isAbsolute(socketPath)) {
     throw new Error("WORK_AGENT_SOCKET_PATH must be an absolute path");
@@ -441,6 +471,13 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     sessionDir: configuredSessionDir ? resolve(configuredSessionDir) : undefined,
     durableStateDir: resolveDurableStateDir(environment),
     memoryDir,
+    logDir,
+    webFetch: {
+      enabled: webFetchEnabled,
+      ...(webFetchAllowedDomains && webFetchAllowedDomains.length > 0
+        ? { allowedDomains: webFetchAllowedDomains }
+        : {}),
+    },
     maxActiveSessions: positiveInteger(
       environment,
       "WORK_AGENT_MAX_ACTIVE_SESSIONS",

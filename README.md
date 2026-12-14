@@ -315,6 +315,11 @@ Work Agent can forward service errors, automation hits, and urgent coworker esca
 
 All outbound payloads are secret-redacted and rate-limited per category. When at least one transport is enabled, the agent also gets the bounded, rate-limited `escalate_to_operator` tool (disable with `WORK_AGENT_ESCALATION_TOOL_ENABLED=false`). No personal-agent replies, memory, or Tell state are ever returned to Slack. Run `task doctor` to verify configuration and reachability.
 
+## Operator logs and web fetch
+
+- **Operator-only `agent_logs` (`ops` lazy tool group)**: reads bounded trailing slices (max 32 KiB) of service log files using `O_NOFOLLOW` and canonical path confinement inside `WORK_AGENT_LOG_DIR` (default `~/Library/Logs/work-agent`, must be an absolute path outside `WORK_AGENT_CWD`). Redacts common token patterns before returning output and is restricted strictly to `SLACK_OPERATOR_USER_IDS` and local CLI/MCP requests.
+- **Opt-in `web_fetch` (`web` lazy tool group)**: disabled by default (`WORK_AGENT_WEB_FETCH_ENABLED=false`), optionally scoped with `WORK_AGENT_WEB_FETCH_ALLOWED_DOMAINS` (exact hostnames or `*.example.com` subdomains). Resolves DNS before connecting and blocks loopback, RFC1918, link-local/cloud-metadata (`169.254.0.0/16`), CGNAT/Tailscale (`100.64.0.0/10`), multicast, and IPv6 private/ULA addresses across the initial request and up to 3 redirect hops, with a 256 KiB download cap, 20s timeout, HTML boilerplate stripping, and `<untrusted_web_content>` demarcation tags.
+
 ## Health
 
 ```sh

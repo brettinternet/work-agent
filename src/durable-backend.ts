@@ -32,10 +32,11 @@ import type {
   SessionCommand,
   TurnUsage,
 } from "./agent.ts";
+import { AGENT_LOGS_TOOL, createAgentLogsExtension } from "./agent-logs.ts";
 import { prepareTextPrompt } from "./agent-prompt.ts";
 import { AUTOMATION_TOOL, type AutomationKind, slackAutomationTool } from "./automation-tool.ts";
 import { type BrokeredToolsOptions, brokeredTools } from "./brokered-commands.ts";
-import type { AgentCommandMode, AgentMode } from "./config.ts";
+import { type AgentCommandMode, type AgentMode, defaultLogDirectory } from "./config.ts";
 import { formatTimeHeader, lastUserTimestamp, prependTimeHeader } from "./context-time.ts";
 import { DIRECT_MESSAGE_TOOL, slackDirectMessageTool } from "./direct-message-tool.ts";
 import { ESCALATE_TO_OPERATOR_TOOL, operatorEscalationTool } from "./escalation.ts";
@@ -56,6 +57,11 @@ import {
   toolGroupsExtension,
 } from "./tool-groups.ts";
 import { slackVisualTool, VISUAL_TOOL } from "./visuals.ts";
+import {
+  createWebFetchExtension,
+  WEB_FETCH_TOOL,
+  type WebFetchExtensionOptions,
+} from "./web-fetch.ts";
 import { workspacePolicy } from "./workspace-policy.ts";
 
 const READ_ONLY_TOOLS = ["read", "grep", "find", "ls"];
@@ -76,6 +82,7 @@ const LOCAL_TOOLS = new Set([
   SCHEDULE_TOOL,
   AUTOMATION_TOOL,
   ENABLE_TOOLS_TOOL,
+  AGENT_LOGS_TOOL,
   ...MEMORY_TOOL_NAMES,
 ]);
 
@@ -120,6 +127,8 @@ export interface DurableBackendOptions {
   github?: GitHubPrAccess;
   lazyTools?: boolean;
   memoryDir?: string;
+  logDir?: string;
+  webFetch?: { enabled: boolean } & WebFetchExtensionOptions;
   operatorUserIds?: ReadonlySet<string>;
 }
 
@@ -327,6 +336,7 @@ export class DurableAgentBackend implements AgentBackend {
     const mcpCatalog = options.mcpProvider ? await options.mcpProvider.catalog() : undefined;
     const schedulesEnabled = options.schedulesEnabled ?? true;
     const escalationEnabled = Boolean(options.escalationEnabled);
+    const webFetchEnabled = Boolean(options.webFetch?.enabled);
     const lazyTools = options.lazyTools ?? true;
 
     const contextToolNames = [
@@ -338,7 +348,9 @@ export class DurableAgentBackend implements AgentBackend {
       ...(escalationEnabled ? [ESCALATE_TO_OPERATOR_TOOL] : []),
       ...(options.automationKinds?.length ? [AUTOMATION_TOOL] : []),
       ...(options.github ? [GITHUB_PR_TOOL] : []),
+      ...(webFetchEnabled ? [WEB_FETCH_TOOL] : []),
       ...(lazyTools ? [ENABLE_TOOLS_TOOL] : []),
+      AGENT_LOGS_TOOL,
       ...MEMORY_TOOL_NAMES,
     ];
     const allowedTools = toolsForMode(mode, commandMode, contextToolNames, {
@@ -459,20 +471,31 @@ export class DurableAgentBackend implements AgentBackend {
 
     const memory = new MemoryStore(appDb, options.memoryDir, { workspace });
     const operatorUserIds = options.operatorUserIds ?? new Set<string>();
+    const resolveOperatorTurn = (conversationId: ConversationId | undefined) => {
+      const turn = requireActiveTurn(conversationId);
+      return {
+        requesterId: turn.requesterId,
+        conversationKey: turn.conversationKey,
+        isOperator: turn.requesterId === LOCAL_OPERATOR_ID || operatorUserIds.has(turn.requesterId),
+      };
+    };
+    registry.install(createMemoryExtension(memory, resolveOperatorTurn));
     registry.install(
-      createMemoryExtension(memory, (conversationId) => {
-        const turn = requireActiveTurn(conversationId);
-        return {
-          requesterId: turn.requesterId,
-          conversationKey: turn.conversationKey,
-          isOperator:
-            turn.requesterId === LOCAL_OPERATOR_ID || operatorUserIds.has(turn.requesterId),
-        };
-      }),
+      createAgentLogsExtension(
+        { logDir: options.logDir ?? defaultLogDirectory(), workspace },
+        resolveOperatorTurn,
+      ),
     );
+    if (webFetchEnabled) {
+      registry.install(createWebFetchExtension(options.webFetch));
+    }
 
     if (lazyTools) {
-      registry.install(toolGroupsExtension(toolCatalog));
+      registry.install(
+        toolGroupsExtension(toolCatalog, {
+          isOperator: (conversationId) => resolveOperatorTurn(conversationId).isOperator,
+        }),
+      );
     }
 
     const coreToolSet = new Set(toolCatalog.coreTools);
