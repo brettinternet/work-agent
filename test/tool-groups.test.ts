@@ -14,6 +14,7 @@ import { MemoryStorage } from "@earendil-works/pi-durable";
 import type { ToolUseKind } from "../src/agent.ts";
 import { AGENT_LOGS_TOOL } from "../src/agent-logs.ts";
 import { AUTOMATION_TOOL } from "../src/automation-tool.ts";
+import { CHANNEL_ADMIN_TOOL } from "../src/channel-admin-tool.ts";
 import { DIRECT_MESSAGE_TOOL } from "../src/direct-message-tool.ts";
 import { DurableAgentBackend } from "../src/durable-backend.ts";
 import { ESCALATE_TO_OPERATOR_TOOL } from "../src/escalation.ts";
@@ -584,6 +585,184 @@ describe("DurableAgentBackend lazy tool-group loading", () => {
       expect(systemPrompt(capturedContext!)).not.toContain("<tool_groups>");
     } finally {
       await backend.close();
+    }
+  });
+
+  test("restricts channel_admin lazy tool group strictly to operators and omits channel creation", async () => {
+    const workspace = createTempDir("work-agent-channel-admin-ws-");
+    const nonOpContexts: Context[] = [];
+    const nonOpSetup = createFauxSetup([
+      (ctx) => {
+        nonOpContexts.push(ctx);
+        return fauxAssistantMessage(
+          fauxToolCall(ENABLE_TOOLS_TOOL, { groups: ["channel_admin"] }),
+          { stopReason: "toolUse" },
+        );
+      },
+      (ctx) => {
+        nonOpContexts.push(ctx);
+        return fauxAssistantMessage(fauxToolCall(ENABLE_TOOLS_TOOL, { groups: ["all"] }), {
+          stopReason: "toolUse",
+        });
+      },
+      (ctx) => {
+        nonOpContexts.push(ctx);
+        return fauxAssistantMessage("No admin access.");
+      },
+    ]);
+
+    const nonOpBackend = await DurableAgentBackend.fromStorage(
+      workspace,
+      new MemoryStorage(),
+      nonOpSetup.models,
+      {
+        mode: "read-only",
+        channelAdminEnabled: true,
+        operatorUserIds: new Set(["U0OP"]),
+        lazyTools: true,
+        modelSelection: nonOpSetup.selection,
+      },
+    );
+
+    try {
+      expect(
+        await nonOpBackend.run({
+          conversationId: "C0DED:1",
+          requesterId: "U0COWORKER",
+          prompt: "List members",
+        }),
+      ).toBe("No admin access.");
+      // Hidden from <tool_groups> prompt and blocked from enable_tools(["channel_admin"]) and enable_tools(["all"]).
+      expect(systemPrompt(nonOpContexts[0]!)).not.toContain("channel_admin");
+      expect(toolNames(nonOpContexts[1]!)).not.toContain(CHANNEL_ADMIN_TOOL);
+      expect(toolNames(nonOpContexts[2]!)).not.toContain(CHANNEL_ADMIN_TOOL);
+    } finally {
+      await nonOpBackend.close();
+    }
+
+    // Operator sees channel_admin, enables slack_channel_admin, and executes scoped actions (never create).
+    const opContexts: Context[] = [];
+    const opSetup = createFauxSetup([
+      (ctx) => {
+        opContexts.push(ctx);
+        return fauxAssistantMessage(
+          fauxToolCall(ENABLE_TOOLS_TOOL, { groups: ["channel_admin"] }),
+          { stopReason: "toolUse" },
+        );
+      },
+      (ctx) => {
+        opContexts.push(ctx);
+        return fauxAssistantMessage(
+          fauxToolCall(CHANNEL_ADMIN_TOOL, { action: "members", channel: "C0DED" }),
+          { stopReason: "toolUse" },
+        );
+      },
+      (ctx) => {
+        opContexts.push(ctx);
+        return fauxAssistantMessage("Listed members.");
+      },
+    ]);
+
+    const opBackend = await DurableAgentBackend.fromStorage(
+      workspace,
+      new MemoryStorage(),
+      opSetup.models,
+      {
+        mode: "read-only",
+        channelAdminEnabled: true,
+        operatorUserIds: new Set(["U0OP"]),
+        lazyTools: true,
+        modelSelection: opSetup.selection,
+      },
+    );
+
+    const called: string[] = [];
+    try {
+      expect(
+        await opBackend.run({
+          conversationId: "C0DED:2",
+          requesterId: "U0OP",
+          prompt: "List members",
+          context: {
+            channelAdmin: {
+              members: async (channel) => {
+                called.push(`members:${channel}`);
+                return {
+                  channel,
+                  members: [{ id: "U0OP", name: "Operator", allowed: true, operator: true }],
+                  truncated: false,
+                };
+              },
+              invite: async () => {
+                throw new Error("unused");
+              },
+              kick: async () => {
+                throw new Error("unused");
+              },
+              setTopic: async () => {
+                throw new Error("unused");
+              },
+              setPurpose: async () => {
+                throw new Error("unused");
+              },
+            },
+          },
+        }),
+      ).toBe("Listed members.");
+
+      expect(systemPrompt(opContexts[0]!)).toContain("channel_admin");
+      expect(toolNames(opContexts[1]!)).toContain(CHANNEL_ADMIN_TOOL);
+      const adminTool = getCurrentTools(opContexts[1]!.messages).find(
+        (tool) => tool.name === CHANNEL_ADMIN_TOOL,
+      );
+      expect(JSON.stringify(adminTool?.parameters)).not.toContain('"create"');
+      expect(called).toEqual(["members:C0DED"]);
+    } finally {
+      await opBackend.close();
+    }
+
+    // Fail-closed authorization even when lazyTools is false and a non-operator attempts to call the tool directly.
+    const eagerSetup = createFauxSetup([
+      () =>
+        fauxAssistantMessage(
+          fauxToolCall(CHANNEL_ADMIN_TOOL, { action: "members", channel: "C0DED" }),
+          { stopReason: "toolUse" },
+        ),
+      (ctx) => {
+        const result = ctx.messages.find(
+          (m) => m.role === "toolResult" && m.toolName === CHANNEL_ADMIN_TOOL,
+        );
+        expect(result?.role === "toolResult" && result.isError).toBe(true);
+        const text =
+          result?.role === "toolResult" && result.content[0]?.type === "text"
+            ? result.content[0].text
+            : "";
+        expect(text).toContain("Unauthorized");
+        return fauxAssistantMessage("Denied.");
+      },
+    ]);
+    const eagerBackend = await DurableAgentBackend.fromStorage(
+      workspace,
+      new MemoryStorage(),
+      eagerSetup.models,
+      {
+        mode: "read-only",
+        channelAdminEnabled: true,
+        operatorUserIds: new Set(["U0OP"]),
+        lazyTools: false,
+        modelSelection: eagerSetup.selection,
+      },
+    );
+    try {
+      expect(
+        await eagerBackend.run({
+          conversationId: "C0DED:3",
+          requesterId: "U0COWORKER",
+          prompt: "Try direct call",
+        }),
+      ).toBe("Denied.");
+    } finally {
+      await eagerBackend.close();
     }
   });
 });

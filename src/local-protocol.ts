@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { MAX_CHANNEL_METADATA_CHARACTERS } from "./channel-admin-tool.ts";
+import { CHANNEL_ID_PATTERN, MEMBER_ID_PATTERN } from "./config.ts";
 import type { ConversationEvent } from "./conversation-coordinator.ts";
 import { MEMORY_KINDS, MEMORY_PROVENANCES } from "./memory-store.ts";
 
@@ -20,6 +22,12 @@ const REQUEST_TYPES = [
   "cancel",
   "dm",
   "channel-leave",
+  "channel-create",
+  "channel-members",
+  "channel-invite",
+  "channel-kick",
+  "channel-topic",
+  "channel-purpose",
   "dm-audit-conversations",
   "dm-audit-messages",
   "find-people",
@@ -53,6 +61,11 @@ export interface LocalRequest {
   historyLimit?: number;
   userId?: string;
   channel?: string;
+  name?: string;
+  isPrivate?: boolean;
+  topic?: string;
+  purpose?: string;
+  inviteUserIds?: string[];
   oldest?: string;
   latest?: string;
   threadTs?: string;
@@ -116,7 +129,23 @@ const finiteNumericString = z.string().refine((value) => Number.isFinite(Number(
 export const localPayloads = {
   findPeople: z.object({ query: z.string() }),
   dm: z.object({ userId: z.string(), text: z.string() }),
-  channelLeave: z.object({ channel: z.string().regex(/^[CG][A-Z0-9]+$/) }),
+  channelLeave: z.object({ channel: z.string().regex(CHANNEL_ID_PATTERN) }),
+  channelCreate: z.object({
+    name: z.string().regex(/^[a-z0-9_-]{1,80}$/),
+    isPrivate: z.boolean().optional(),
+    topic: z.string().trim().min(1).max(MAX_CHANNEL_METADATA_CHARACTERS).optional(),
+    purpose: z.string().trim().min(1).max(MAX_CHANNEL_METADATA_CHARACTERS).optional(),
+    inviteUserIds: z.array(z.string().regex(MEMBER_ID_PATTERN)).max(50).optional(),
+  }),
+  channelMembers: z.object({ channel: z.string().regex(CHANNEL_ID_PATTERN) }),
+  channelMemberMutation: z.object({
+    channel: z.string().regex(CHANNEL_ID_PATTERN),
+    userId: z.string().regex(MEMBER_ID_PATTERN),
+  }),
+  channelMetadata: z.object({
+    channel: z.string().regex(CHANNEL_ID_PATTERN),
+    text: z.string().trim().min(1).max(MAX_CHANNEL_METADATA_CHARACTERS),
+  }),
   dmAuditConversations: z.object({ cursor: z.string().optional() }),
   dmAuditMessages: z
     .object({

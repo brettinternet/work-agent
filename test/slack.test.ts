@@ -107,6 +107,20 @@ class MockSlackApp {
     },
     conversations: {
       leave: mock(async () => ({ ok: true })),
+      create: mock(async ({ name, is_private }: { name: string; is_private?: boolean }) => ({
+        ok: true,
+        channel: { id: "C_NEW", name, is_private: is_private ?? true },
+      })),
+      members: mock(
+        async (): Promise<{
+          members?: string[];
+          response_metadata?: { next_cursor?: string };
+        }> => ({ members: [] }),
+      ),
+      invite: mock(async () => ({ ok: true })),
+      kick: mock(async () => ({ ok: true })),
+      setTopic: mock(async () => ({ ok: true })),
+      setPurpose: mock(async () => ({ ok: true })),
       info: mock(async () => ({ channel: { name: "engineering" } })),
       replies: mock(
         async (): Promise<{ messages: Record<string, unknown>[] }> => ({
@@ -126,14 +140,16 @@ class MockSlackApp {
           response_metadata?: { next_cursor?: string };
         }> => ({ channels: [] }),
       ),
-      info: mock(async ({ user }: { user: string }) => ({
-        user: {
-          id: user,
-          name: "jane",
-          real_name: "Jane Doe",
-          profile: { display_name: "Jane", real_name: "Jane Doe" },
-        },
-      })),
+      info: mock(
+        async ({ user }: { user: string }): Promise<{ user: Record<string, unknown> }> => ({
+          user: {
+            id: user,
+            name: "jane",
+            real_name: "Jane Doe",
+            profile: { display_name: "Jane", real_name: "Jane Doe" },
+          },
+        }),
+      ),
     },
   };
   readonly start = mock(async () => {});
@@ -4359,5 +4375,234 @@ describe("SlackAgent dedicated channel mode", () => {
       await agent.stop();
       db.close();
     }
+  });
+});
+
+describe("SlackAgent dedicated channel administration", () => {
+  test("creates private channels by default, sets metadata/invites, warns for non-allowlisted users, and maps Slack errors", async () => {
+    const logs: StructuredLog[] = [];
+    const agent = new SlackAgent({
+      botToken: "xoxb-test",
+      appToken: "xapp-test",
+      allowedUserIds: new Set(["U0OP", "U0ALICE"]),
+      operatorUserIds: new Set(["U0OP"]),
+      dedicatedChannelIds: new Set(["C0DED"]),
+      agent: backend(mock(async () => "ok")),
+      operatorLog: (entry) => logs.push(entry),
+    });
+    app.client.auth.test.mockImplementationOnce(async () => ({
+      user_id: "U0BOT",
+      bot_id: "B0BOT",
+    }));
+    await agent.start();
+    app.client.users.info.mockImplementation(async ({ user }: { user: string }) => ({
+      user: {
+        id: user,
+        name: user.toLowerCase(),
+        real_name: `User ${user}`,
+        profile: { display_name: `Display ${user}` },
+      },
+    }));
+
+    const created = await agent.createChannel({
+      name: "bot-ops",
+      topic: "Dedicated bot channel",
+      purpose: "Work with the bot",
+      inviteUserIds: ["U0ALICE", "U0GUEST"],
+    });
+    expect(created).toMatchObject({
+      channelId: "C_NEW",
+      name: "bot-ops",
+      isPrivate: true,
+    });
+    expect(created.warnings).toHaveLength(1);
+    expect(created.warnings[0]).toContain("U0GUEST");
+    expect(created.warnings[0]).toContain("SLACK_ALLOWED_USER_IDS");
+    expect(app.client.conversations.create).toHaveBeenCalledWith({
+      name: "bot-ops",
+      is_private: true,
+    });
+    expect(app.client.conversations.setTopic).toHaveBeenCalledWith({
+      channel: "C_NEW",
+      topic: "Dedicated bot channel",
+    });
+    expect(app.client.conversations.setPurpose).toHaveBeenCalledWith({
+      channel: "C_NEW",
+      purpose: "Work with the bot",
+    });
+    expect(logs.some((entry) => entry.event === "channel_admin" && entry.action === "create")).toBe(
+      true,
+    );
+
+    await expect(agent.createChannel({ name: "Invalid Name!" })).rejects.toThrow(
+      "lowercase letters",
+    );
+    app.client.conversations.create.mockImplementationOnce(async () => {
+      throw { data: { error: "name_taken" } };
+    });
+    await expect(agent.createChannel({ name: "bot-ops" })).rejects.toThrow("name_taken");
+  });
+
+  test("enforces dedicated-channel scoping, member pagination cap, bot/deactivated invite checks, and operator/self kick guards", async () => {
+    const logs: StructuredLog[] = [];
+    const agent = new SlackAgent({
+      botToken: "xoxb-test",
+      appToken: "xapp-test",
+      allowedUserIds: new Set(["U0OP", "U0ALICE"]),
+      operatorUserIds: new Set(["U0OP"]),
+      dedicatedChannelIds: new Set(["C0DED"]),
+      agent: backend(mock(async () => "ok")),
+      operatorLog: (entry) => logs.push(entry),
+    });
+    app.client.auth.test.mockImplementationOnce(async () => ({
+      user_id: "U0BOT",
+      bot_id: "B0BOT",
+    }));
+    await agent.start();
+
+    // Non-dedicated channel is rejected fail-closed for every scoped operation.
+    await expect(agent.listChannelMembers("C0OTHER")).rejects.toThrow(
+      "SLACK_DEDICATED_CHANNEL_IDS",
+    );
+    await expect(agent.inviteChannelMember("C0OTHER", "U0ALICE", "U0OP")).rejects.toThrow(
+      "SLACK_DEDICATED_CHANNEL_IDS",
+    );
+    await expect(agent.kickChannelMember("C0OTHER", "U0ALICE", "U0OP")).rejects.toThrow(
+      "SLACK_DEDICATED_CHANNEL_IDS",
+    );
+    await expect(agent.setChannelTopic("C0OTHER", "Hi", "U0OP")).rejects.toThrow(
+      "SLACK_DEDICATED_CHANNEL_IDS",
+    );
+    await expect(agent.setChannelPurpose("C0OTHER", "Hi", "U0OP")).rejects.toThrow(
+      "SLACK_DEDICATED_CHANNEL_IDS",
+    );
+    expect(
+      logs.filter((entry) => entry.event === "channel_admin" && entry.outcome === "denied").length,
+    ).toBe(4);
+
+    // Bounded member pagination (10 pages max) + directory enrichment & flags.
+    let pageCalls = 0;
+    app.client.conversations.members.mockImplementation(async () => {
+      pageCalls++;
+      return {
+        members: pageCalls === 1 ? ["U0OP", "U0ALICE", "U0BOT"] : [`U0P${pageCalls}`],
+        response_metadata: { next_cursor: `cursor-${pageCalls}` },
+      };
+    });
+    const members = await agent.listChannelMembers("C0DED");
+    expect(pageCalls).toBe(10);
+    expect(members.truncated).toBe(true);
+    expect(members.members[0]).toMatchObject({
+      id: "U0OP",
+      allowed: true,
+      operator: true,
+    });
+    expect(members.members[1]).toMatchObject({
+      id: "U0ALICE",
+      allowed: true,
+      operator: false,
+    });
+    expect(members.members[2]).toMatchObject({
+      id: "U0BOT",
+      isBot: true,
+    });
+
+    // Invite rejects bots/deactivated accounts and warns when target is outside SLACK_ALLOWED_USER_IDS.
+    app.client.users.info.mockImplementationOnce(async () => ({
+      user: { id: "U0OTHERBOT", is_bot: true, name: "otherbot" },
+    }));
+    await expect(agent.inviteChannelMember("C0DED", "U0OTHERBOT", "U0OP")).rejects.toThrow(
+      "active human",
+    );
+    app.client.users.info.mockImplementationOnce(async () => ({
+      user: { id: "U0GONE", deleted: true, name: "gone" },
+    }));
+    await expect(agent.inviteChannelMember("C0DED", "U0GONE", "U0OP")).rejects.toThrow(
+      "deactivated",
+    );
+    app.client.users.info.mockImplementationOnce(async () => ({
+      user: { id: "U0GUEST", name: "guest", profile: { display_name: "Guest" } },
+    }));
+    const inviteReceipt = await agent.inviteChannelMember("C0DED", "U0GUEST", "U0OP");
+    expect(inviteReceipt.warning).toContain("SLACK_ALLOWED_USER_IDS");
+
+    // Kick refuses bot self and configured operators fail-closed without calling Slack.
+    app.client.conversations.kick.mockClear();
+    await expect(agent.kickChannelMember("C0DED", "U0BOT", "U0OP")).rejects.toThrow("bot itself");
+    await expect(agent.kickChannelMember("C0DED", "U0OP", "U0OP")).rejects.toThrow(
+      "configured operator",
+    );
+    expect(app.client.conversations.kick).toHaveBeenCalledTimes(0);
+
+    // Slack error mapping for restricted_action, no_permission, and metadata bounds.
+    app.client.conversations.kick.mockImplementationOnce(async () => {
+      throw { data: { error: "restricted_action" } };
+    });
+    await expect(agent.kickChannelMember("C0DED", "U0ALICE", "U0OP")).rejects.toThrow(
+      "Channel Manager",
+    );
+    app.client.conversations.setTopic.mockImplementationOnce(async () => {
+      throw { data: { error: "no_permission" } };
+    });
+    await expect(agent.setChannelTopic("C0DED", "New topic", "U0OP")).rejects.toThrow(
+      "no_permission",
+    );
+    await expect(agent.setChannelPurpose("C0DED", "x".repeat(251), "U0OP")).rejects.toThrow("250");
+  });
+
+  test("wires channelAdmin into AgentConversationContext only for operators when dedicated channels exist, with a 5-mutation cap", async () => {
+    const capturedContexts: Array<{ requesterId: string; hasChannelAdmin: boolean }> = [];
+    let sixthMutationError: string | undefined;
+    const run = mock(async (request: { requesterId: string; context?: any }) => {
+      capturedContexts.push({
+        requesterId: request.requesterId,
+        hasChannelAdmin: Boolean(request.context?.channelAdmin),
+      });
+      if (request.context?.channelAdmin) {
+        // Reads do not consume the mutation cap.
+        await request.context.channelAdmin.members("C0DED");
+        for (let i = 1; i <= 5; i++) {
+          await request.context.channelAdmin.setTopic("C0DED", `Topic ${i}`);
+        }
+        try {
+          await request.context.channelAdmin.setTopic("C0DED", "Topic 6");
+        } catch (error) {
+          sixthMutationError = error instanceof Error ? error.message : String(error);
+        }
+      }
+      return "done";
+    });
+
+    const agent = new SlackAgent({
+      botToken: "xoxb-test",
+      appToken: "xapp-test",
+      allowedUserIds: new Set(["U0OP", "U0USER"]),
+      operatorUserIds: new Set(["U0OP"]),
+      dedicatedChannelIds: new Set(["C0DED"]),
+      agent: backend(run),
+    });
+    app.client.auth.test.mockImplementationOnce(async () => ({
+      user_id: "U0BOT",
+      bot_id: "B0BOT",
+    }));
+    await agent.start();
+    const slack = client();
+
+    await app.handlers.get("message")!({
+      body: { event_id: "E_ADMIN_USER" },
+      event: { channel_type: "im", channel: "D1", ts: "1", user: "U0USER", text: "hi" },
+      client: slack,
+    });
+    await app.handlers.get("message")!({
+      body: { event_id: "E_ADMIN_OP" },
+      event: { channel_type: "im", channel: "D2", ts: "2", user: "U0OP", text: "manage" },
+      client: slack,
+    });
+
+    expect(capturedContexts).toEqual([
+      { requesterId: "U0USER", hasChannelAdmin: false },
+      { requesterId: "U0OP", hasChannelAdmin: true },
+    ]);
+    expect(sixthMutationError).toContain("At most 5 channel admin changes per request");
   });
 });

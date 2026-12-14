@@ -20,8 +20,16 @@ import {
   type VisualUploadReceipt,
 } from "./agent.ts";
 import type { AutomationService } from "./automations.ts";
+import type {
+  ChannelInviteReceipt,
+  ChannelKickReceipt,
+  ChannelMembersResult,
+  ChannelPurposeReceipt,
+  ChannelTopicReceipt,
+} from "./channel-admin-tool.ts";
 import type { OperatorEscalationInput, OperatorEscalationReceipt } from "./escalation.ts";
 import type { HealthState } from "./health.ts";
+import { LOCAL_OPERATOR_ID } from "./local-protocol.ts";
 import { type LogWriter, writeStructuredLog } from "./log.ts";
 import { slackUserMentions } from "./messages.ts";
 import type { ScheduleService } from "./schedules.ts";
@@ -200,12 +208,43 @@ export function perRequestLimit(max: number, message: string): () => void {
 
 const MAX_DIRECT_MESSAGES_PER_REQUEST = 5;
 const MAX_OPERATOR_ESCALATIONS_PER_REQUEST = 1;
+const MAX_CHANNEL_ADMIN_MUTATIONS_PER_REQUEST = 5;
 export const MAX_VISUALS_PER_REQUEST = 3;
+
+export interface SlackChannelAdminHandlers {
+  members(channel: string, signal?: AbortSignal): Promise<ChannelMembersResult>;
+  invite(
+    channel: string,
+    userId: string,
+    actor: string,
+    signal?: AbortSignal,
+  ): Promise<ChannelInviteReceipt>;
+  kick(
+    channel: string,
+    userId: string,
+    actor: string,
+    signal?: AbortSignal,
+  ): Promise<ChannelKickReceipt>;
+  setTopic(
+    channel: string,
+    topic: string,
+    actor: string,
+    signal?: AbortSignal,
+  ): Promise<ChannelTopicReceipt>;
+  setPurpose(
+    channel: string,
+    purpose: string,
+    actor: string,
+    signal?: AbortSignal,
+  ): Promise<ChannelPurposeReceipt>;
+}
 
 export interface SlackRequestContextDeps {
   operatorUserIds?: ReadonlySet<string>;
+  dedicatedChannelIds?: ReadonlySet<string>;
   schedules?: ScheduleService;
   automations?: AutomationService;
+  channelAdmin?: SlackChannelAdminHandlers;
   readThreadHistoryPage: (
     channel: string,
     threadTs: string,
@@ -239,10 +278,16 @@ export function buildSlackRequestContext(
     Partial<Pick<InboundSlackMessage, "prompt">>,
 ): AgentConversationContext {
   const { channel, threadTs, requesterId } = message;
-  const { schedules, automations } = deps;
+  const { schedules, automations, channelAdmin } = deps;
   const operator = deps.operatorUserIds?.has(requesterId);
+  const isOperator = requesterId === LOCAL_OPERATOR_ID || Boolean(operator);
+  const hasDedicatedChannels = (deps.dedicatedChannelIds?.size ?? 0) > 0;
   const countScheduleChange = perRequestLimit(5, "At most 5 schedule changes per request");
   const countAutomationChange = perRequestLimit(5, "At most 5 automation changes per request");
+  const countChannelAdminMutation = perRequestLimit(
+    MAX_CHANNEL_ADMIN_MUTATIONS_PER_REQUEST,
+    `At most ${MAX_CHANNEL_ADMIN_MUTATIONS_PER_REQUEST} channel admin changes per request`,
+  );
   const countDirectMessage = perRequestLimit(
     MAX_DIRECT_MESSAGES_PER_REQUEST,
     `At most ${MAX_DIRECT_MESSAGES_PER_REQUEST} direct messages can be sent per request`,
@@ -310,6 +355,29 @@ export function buildSlackRequestContext(
             cancel: (automationId) => {
               countAutomationChange();
               return automations.cancel(automationId, requesterId, operator);
+            },
+          },
+        }
+      : {}),
+    ...(channelAdmin && hasDedicatedChannels && isOperator
+      ? {
+          channelAdmin: {
+            members: (targetChannel, signal) => channelAdmin.members(targetChannel, signal),
+            invite: (targetChannel, userId, signal) => {
+              countChannelAdminMutation();
+              return channelAdmin.invite(targetChannel, userId, requesterId, signal);
+            },
+            kick: (targetChannel, userId, signal) => {
+              countChannelAdminMutation();
+              return channelAdmin.kick(targetChannel, userId, requesterId, signal);
+            },
+            setTopic: (targetChannel, topic, signal) => {
+              countChannelAdminMutation();
+              return channelAdmin.setTopic(targetChannel, topic, requesterId, signal);
+            },
+            setPurpose: (targetChannel, purpose, signal) => {
+              countChannelAdminMutation();
+              return channelAdmin.setPurpose(targetChannel, purpose, requesterId, signal);
             },
           },
         }

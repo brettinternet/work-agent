@@ -11,6 +11,7 @@ import type {
   DirectMessageReceipt,
 } from "./agent.ts";
 import type { AutomationService } from "./automations.ts";
+import type { LocalChannelAdminService } from "./channel-admin-tool.ts";
 import type { ConversationCoordinator, ConversationEvent } from "./conversation-coordinator.ts";
 import type { DmAuditConversationsPage, DmAuditMessagesPage, DmAuditQuery } from "./dm-audit.ts";
 import {
@@ -39,6 +40,7 @@ interface LocalControlOptions {
   inspector?: ConversationInspector;
   sendDirectMessage?: (message: DirectMessage) => Promise<DirectMessageReceipt>;
   leaveChannel?: (channel: string) => Promise<void>;
+  channelAdmin?: LocalChannelAdminService;
   listDmAuditConversations?: (cursor?: string) => Promise<DmAuditConversationsPage>;
   auditDmMessages?: (query: DmAuditQuery) => Promise<DmAuditMessagesPage>;
   findPeople?: (query: string) => Promise<PersonMatch[]>;
@@ -285,6 +287,58 @@ export class LocalControlServer {
       if (!this.options.leaveChannel) throw new Error("Channel leave is unavailable");
       await this.options.leaveChannel(channel);
       return { channel };
+    }
+    if (request.type.startsWith("channel-")) {
+      const channelAdmin = this.options.channelAdmin;
+      if (!channelAdmin) throw new Error("Channel administration is unavailable");
+      if (request.type === "channel-create") {
+        const input = parseLocalPayload(
+          localPayloads.channelCreate,
+          request,
+          "Invalid channel creation parameters",
+        );
+        return channelAdmin.createChannel(input);
+      }
+      if (request.type === "channel-members") {
+        const { channel } = parseLocalPayload(
+          localPayloads.channelMembers,
+          request,
+          "A public or private channel ID (C/G) is required",
+        );
+        return channelAdmin.members(channel);
+      }
+      if (request.type === "channel-invite") {
+        const { channel, userId } = parseLocalPayload(
+          localPayloads.channelMemberMutation,
+          request,
+          "A channel ID (C/G) and Slack member ID (U/W) are required",
+        );
+        return channelAdmin.invite(channel, userId);
+      }
+      if (request.type === "channel-kick") {
+        const { channel, userId } = parseLocalPayload(
+          localPayloads.channelMemberMutation,
+          request,
+          "A channel ID (C/G) and Slack member ID (U/W) are required",
+        );
+        return channelAdmin.kick(channel, userId);
+      }
+      if (request.type === "channel-topic") {
+        const { channel, text } = parseLocalPayload(
+          localPayloads.channelMetadata,
+          request,
+          "A channel ID (C/G) and topic text (1-250 characters) are required",
+        );
+        return channelAdmin.setTopic(channel, text);
+      }
+      if (request.type === "channel-purpose") {
+        const { channel, text } = parseLocalPayload(
+          localPayloads.channelMetadata,
+          request,
+          "A channel ID (C/G) and purpose text (1-250 characters) are required",
+        );
+        return channelAdmin.setPurpose(channel, text);
+      }
     }
     if (request.type === "dm-audit-conversations") {
       if (!this.options.listDmAuditConversations) throw new Error("DM audit is unavailable");

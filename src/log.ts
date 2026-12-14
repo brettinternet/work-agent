@@ -68,6 +68,16 @@ export interface AbuseLog {
   conversation: string;
 }
 
+export interface ChannelAdminLog {
+  event: "channel_admin";
+  action: "create" | "invite" | "kick" | "set_topic" | "set_purpose";
+  channel: string;
+  target_user?: string;
+  actor: string;
+  outcome: "success" | "denied" | "error";
+  error_code?: string;
+}
+
 export type StructuredLog =
   | RequestLog
   | StartupLog
@@ -76,7 +86,8 @@ export type StructuredLog =
   | OperatorErrorLog
   | ShutdownLog
   | DirectMessageLog
-  | AbuseLog;
+  | AbuseLog
+  | ChannelAdminLog;
 
 export type RequestLogWriter = (fields: RequestLog) => void;
 export type LogWriter = (fields: StructuredLog) => void;

@@ -72,8 +72,8 @@ const DEFAULTS = {
   healthPort: 3_210,
 } as const;
 
-const MEMBER_ID_PATTERN = /^[UW][A-Z0-9]+$/;
-const CHANNEL_ID_PATTERN = /^[CG][A-Z0-9]+$/;
+export const MEMBER_ID_PATTERN = /^[UW][A-Z0-9]+$/;
+export const CHANNEL_ID_PATTERN = /^[CG][A-Z0-9]+$/;
 
 function required(environment: NodeJS.ProcessEnv, name: string): string {
   const value = environment[name]?.trim();

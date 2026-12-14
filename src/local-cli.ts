@@ -3,7 +3,16 @@ import { createInterface } from "node:readline";
 import type { AbuseSnapshot } from "./abuse-gate.ts";
 import type { ConversationSummary, DirectMessageReceipt } from "./agent.ts";
 import type { Automation } from "./automations.ts";
-import { defaultSocketPath } from "./config.ts";
+import {
+  type ChannelInviteReceipt,
+  type ChannelKickReceipt,
+  type ChannelMembersResult,
+  type ChannelPurposeReceipt,
+  type ChannelTopicReceipt,
+  type CreateChannelResult,
+  MAX_CHANNEL_METADATA_CHARACTERS,
+} from "./channel-admin-tool.ts";
+import { CHANNEL_ID_PATTERN, defaultSocketPath, MEMBER_ID_PATTERN } from "./config.ts";
 import type { ConversationEvent } from "./conversation-coordinator.ts";
 import type { DmAuditConversationsPage, DmAuditMessage, DmAuditMessagesPage } from "./dm-audit.ts";
 import { IDENTITY_USAGE, runIdentityCommand } from "./identity-cli.ts";
@@ -27,6 +36,17 @@ Sessions
     --no-history                   Skip recent messages
 
 Channels
+  channel create <name> [--public] [--topic <text>] [--purpose <text>] [--invite <U...>]
+                                    Create a Slack channel (private by default)
+  channel members <channel-id>     List members of a dedicated channel
+  channel invite <channel-id> <user-id>
+                                    Invite a user to a dedicated channel
+  channel kick <channel-id> <user-id>
+                                    Remove a user from a dedicated channel
+  channel topic <channel-id> <text...>
+                                    Set a dedicated channel's topic
+  channel purpose <channel-id> <text...>
+                                    Set a dedicated channel's purpose
   channel leave <channel-id>       Leave a public or private channel (C/G ID)
 
 Messages
@@ -276,6 +296,25 @@ export type ParsedCliCommand =
   | { command: "sessions"; socketPath?: string }
   | { command: "attach"; sessionId: string; historyLimit?: number; socketPath?: string }
   | { command: "leave"; channelId: string; socketPath?: string }
+  | {
+      command: "channel";
+      type:
+        | "channel-create"
+        | "channel-members"
+        | "channel-invite"
+        | "channel-kick"
+        | "channel-topic"
+        | "channel-purpose";
+      channelId?: string;
+      userId?: string;
+      text?: string;
+      name?: string;
+      isPrivate?: boolean;
+      topic?: string;
+      purpose?: string;
+      inviteUserIds?: string[];
+      socketPath?: string;
+    }
   | { command: "dm"; userId: string; text: string; socketPath?: string }
   | ({ command: "dm-audit"; socketPath?: string } & DmAuditOptions)
   | {
@@ -609,6 +648,106 @@ function parseMemorySubcommand(
   throw new Error(USAGE);
 }
 
+const CHANNEL_NAME_PATTERN = /^[a-z0-9_-]{1,80}$/;
+
+function parseChannelSubcommand(
+  tokens: string[],
+  socketPath?: string,
+): Extract<ParsedCliCommand, { command: "leave" | "channel" }> {
+  const verb = tokens.shift();
+  if (verb === "leave") {
+    if (tokens.length !== 1 || !CHANNEL_ID_PATTERN.test(tokens[0]!)) throw new Error(USAGE);
+    return { command: "leave", channelId: tokens[0]!, socketPath };
+  }
+  if (verb === "create") {
+    const name = tokens.shift();
+    if (!name || name.startsWith("--") || !CHANNEL_NAME_PATTERN.test(name)) {
+      throw new Error(USAGE);
+    }
+    let isPrivate = true;
+    let topic: string | undefined;
+    let purpose: string | undefined;
+    const inviteUserIds: string[] = [];
+    while (tokens.length > 0) {
+      const flag = tokens.shift();
+      if (flag === "--public") {
+        isPrivate = false;
+      } else if (flag === "--topic") {
+        const value = tokens.shift()?.trim();
+        if (!value || value.length > MAX_CHANNEL_METADATA_CHARACTERS) throw new Error(USAGE);
+        topic = value;
+      } else if (flag === "--purpose") {
+        const value = tokens.shift()?.trim();
+        if (!value || value.length > MAX_CHANNEL_METADATA_CHARACTERS) throw new Error(USAGE);
+        purpose = value;
+      } else if (flag === "--invite") {
+        const raw = tokens.shift();
+        if (!raw) throw new Error(USAGE);
+        const ids = raw
+          .split(",")
+          .map((id) => id.trim())
+          .filter(Boolean);
+        if (ids.length === 0 || ids.some((id) => !MEMBER_ID_PATTERN.test(id))) {
+          throw new Error(USAGE);
+        }
+        inviteUserIds.push(...ids);
+      } else {
+        throw new Error(USAGE);
+      }
+    }
+    return {
+      command: "channel",
+      type: "channel-create",
+      name,
+      isPrivate,
+      ...(topic ? { topic } : {}),
+      ...(purpose ? { purpose } : {}),
+      ...(inviteUserIds.length > 0 ? { inviteUserIds: [...new Set(inviteUserIds)] } : {}),
+      socketPath,
+    };
+  }
+  if (verb === "members") {
+    if (tokens.length !== 1 || !CHANNEL_ID_PATTERN.test(tokens[0]!)) throw new Error(USAGE);
+    return { command: "channel", type: "channel-members", channelId: tokens[0]!, socketPath };
+  }
+  if (verb === "invite" || verb === "kick") {
+    if (
+      tokens.length !== 2 ||
+      !CHANNEL_ID_PATTERN.test(tokens[0]!) ||
+      !MEMBER_ID_PATTERN.test(tokens[1]!)
+    ) {
+      throw new Error(USAGE);
+    }
+    return {
+      command: "channel",
+      type: verb === "invite" ? "channel-invite" : "channel-kick",
+      channelId: tokens[0]!,
+      userId: tokens[1]!,
+      socketPath,
+    };
+  }
+  if (verb === "topic" || verb === "purpose") {
+    const channelId = tokens.shift();
+    const text = tokens.join(" ").trim();
+    if (
+      !channelId ||
+      !CHANNEL_ID_PATTERN.test(channelId) ||
+      !text ||
+      text.length > MAX_CHANNEL_METADATA_CHARACTERS
+    ) {
+      throw new Error(USAGE);
+    }
+    return {
+      command: "channel",
+      type: verb === "topic" ? "channel-topic" : "channel-purpose",
+      channelId,
+      text,
+      socketPath,
+    };
+  }
+  throw new Error(USAGE);
+}
+
 export function parseArguments(args: readonly string[]): ParsedCliCommand {
   const { socketPath, tokens } = extractLeadingSocket(args);
   if (isHelpTokens(args, tokens)) return { command: "help", socketPath };
@@ -644,11 +783,7 @@ export function parseArguments(args: readonly string[]): ParsedCliCommand {
     if (!sessionId) throw new Error(USAGE);
     return { command: "attach", sessionId, socketPath, historyLimit };
   }
-  if (command === "channel") {
-    if (rest[0] !== "leave" || rest.length !== 2 || !/^[CG][A-Z0-9]+$/.test(rest[1]!))
-      throw new Error(USAGE);
-    return { command: "leave", channelId: rest[1]!, socketPath };
-  }
+  if (command === "channel") return parseChannelSubcommand(rest, socketPath);
   if (command === "dm") {
     if (rest[0] === "audit") return parseDmAuditSubcommand(rest.slice(1), socketPath);
     const userId = rest[0];
@@ -907,6 +1042,75 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
     } else if (parsed.command === "leave") {
       await client.request("channel-leave", { channel: parsed.channelId });
       console.log(`Left channel ${parsed.channelId}`);
+    } else if (parsed.command === "channel") {
+      if (parsed.type === "channel-create") {
+        const result = (await client.request("channel-create", {
+          name: parsed.name,
+          isPrivate: parsed.isPrivate,
+          ...(parsed.topic ? { topic: parsed.topic } : {}),
+          ...(parsed.purpose ? { purpose: parsed.purpose } : {}),
+          ...(parsed.inviteUserIds ? { inviteUserIds: parsed.inviteUserIds } : {}),
+        })) as CreateChannelResult;
+        console.log(
+          `Created ${result.isPrivate ? "private" : "public"} channel #${terminalLine(result.name)} (${result.channelId})`,
+        );
+        for (const warning of result.warnings) {
+          console.log(`Warning: ${terminalLine(warning)}`);
+        }
+        console.log(
+          `Add ${result.channelId} to SLACK_DEDICATED_CHANNEL_IDS and restart Work Agent to enable dedicated channel mode and channel administration.`,
+        );
+      } else if (parsed.type === "channel-members") {
+        const result = (await client.request("channel-members", {
+          channel: parsed.channelId,
+        })) as ChannelMembersResult;
+        if (result.members.length === 0) {
+          console.log(`No members in ${result.channel}.`);
+        } else {
+          for (const member of result.members) {
+            const handle = member.handle ? ` (@${terminalLine(member.handle)})` : "";
+            const flags = [
+              ...(member.operator ? ["operator"] : []),
+              ...(member.allowed ? ["allowed"] : ["not-allowed"]),
+              ...(member.isBot ? ["bot"] : []),
+            ].join(", ");
+            console.log(`${member.id} ${terminalLine(member.name)}${handle} [${flags}]`);
+          }
+          if (result.truncated) {
+            console.log("Member list was truncated at the pagination limit.");
+          }
+        }
+      } else if (parsed.type === "channel-invite") {
+        const receipt = (await client.request("channel-invite", {
+          channel: parsed.channelId,
+          userId: parsed.userId,
+        })) as ChannelInviteReceipt;
+        console.log(
+          `Invited ${terminalLine(receipt.userName)} (${receipt.userId}) to ${receipt.channel}`,
+        );
+        if (receipt.warning) console.log(`Warning: ${terminalLine(receipt.warning)}`);
+      } else if (parsed.type === "channel-kick") {
+        const receipt = (await client.request("channel-kick", {
+          channel: parsed.channelId,
+          userId: parsed.userId,
+        })) as ChannelKickReceipt;
+        const label = receipt.userName
+          ? `${terminalLine(receipt.userName)} (${receipt.userId})`
+          : receipt.userId;
+        console.log(`Removed ${label} from ${receipt.channel}`);
+      } else if (parsed.type === "channel-topic") {
+        const receipt = (await client.request("channel-topic", {
+          channel: parsed.channelId,
+          text: parsed.text,
+        })) as ChannelTopicReceipt;
+        console.log(`Updated topic for ${receipt.channel}: ${terminalLine(receipt.topic)}`);
+      } else {
+        const receipt = (await client.request("channel-purpose", {
+          channel: parsed.channelId,
+          text: parsed.text,
+        })) as ChannelPurposeReceipt;
+        console.log(`Updated purpose for ${receipt.channel}: ${terminalLine(receipt.purpose)}`);
+      }
     } else if (parsed.command === "dm") {
       const receipt = (await client.request("dm", {
         userId: parsed.userId,

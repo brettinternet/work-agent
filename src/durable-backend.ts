@@ -36,6 +36,7 @@ import { AGENT_LOGS_TOOL, createAgentLogsExtension } from "./agent-logs.ts";
 import { prepareTextPrompt } from "./agent-prompt.ts";
 import { AUTOMATION_TOOL, type AutomationKind, slackAutomationTool } from "./automation-tool.ts";
 import { type BrokeredToolsOptions, brokeredTools } from "./brokered-commands.ts";
+import { CHANNEL_ADMIN_TOOL, slackChannelAdminTool } from "./channel-admin-tool.ts";
 import { type AgentCommandMode, type AgentMode, defaultLogDirectory } from "./config.ts";
 import { formatTimeHeader, lastUserTimestamp, prependTimeHeader } from "./context-time.ts";
 import { DIRECT_MESSAGE_TOOL, slackDirectMessageTool } from "./direct-message-tool.ts";
@@ -81,6 +82,7 @@ const LOCAL_TOOLS = new Set([
   ESCALATE_TO_OPERATOR_TOOL,
   SCHEDULE_TOOL,
   AUTOMATION_TOOL,
+  CHANNEL_ADMIN_TOOL,
   ENABLE_TOOLS_TOOL,
   AGENT_LOGS_TOOL,
   ...MEMORY_TOOL_NAMES,
@@ -123,6 +125,7 @@ export interface DurableBackendOptions {
   mcpProvider?: McpContextProvider;
   schedulesEnabled?: boolean;
   escalationEnabled?: boolean;
+  channelAdminEnabled?: boolean;
   automationKinds?: readonly AutomationKind[];
   github?: GitHubPrAccess;
   lazyTools?: boolean;
@@ -336,6 +339,7 @@ export class DurableAgentBackend implements AgentBackend {
     const mcpCatalog = options.mcpProvider ? await options.mcpProvider.catalog() : undefined;
     const schedulesEnabled = options.schedulesEnabled ?? true;
     const escalationEnabled = Boolean(options.escalationEnabled);
+    const channelAdminEnabled = Boolean(options.channelAdminEnabled);
     const webFetchEnabled = Boolean(options.webFetch?.enabled);
     const lazyTools = options.lazyTools ?? true;
 
@@ -346,6 +350,7 @@ export class DurableAgentBackend implements AgentBackend {
       VISUAL_TOOL,
       ...(schedulesEnabled ? [SCHEDULE_TOOL] : []),
       ...(escalationEnabled ? [ESCALATE_TO_OPERATOR_TOOL] : []),
+      ...(channelAdminEnabled ? [CHANNEL_ADMIN_TOOL] : []),
       ...(options.automationKinds?.length ? [AUTOMATION_TOOL] : []),
       ...(options.github ? [GITHUB_PR_TOOL] : []),
       ...(webFetchEnabled ? [WEB_FETCH_TOOL] : []),
@@ -479,6 +484,19 @@ export class DurableAgentBackend implements AgentBackend {
         isOperator: turn.requesterId === LOCAL_OPERATOR_ID || operatorUserIds.has(turn.requesterId),
       };
     };
+    if (channelAdminEnabled) {
+      registry.install(
+        slackChannelAdminTool((conversationId) => {
+          const turn = requireActiveTurn(conversationId);
+          return {
+            requesterId: turn.requesterId,
+            isOperator:
+              turn.requesterId === LOCAL_OPERATOR_ID || operatorUserIds.has(turn.requesterId),
+            actions: turn.context?.channelAdmin,
+          };
+        }),
+      );
+    }
     registry.install(createMemoryExtension(memory, resolveOperatorTurn));
     registry.install(
       createAgentLogsExtension(
