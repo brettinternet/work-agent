@@ -8,6 +8,15 @@ import type {
   DirectMessageReceipt,
 } from "./agent.ts";
 import type { AutomationService } from "./automations.ts";
+import type {
+  ChannelInviteReceipt,
+  ChannelKickReceipt,
+  ChannelMembersResult,
+  ChannelPurposeReceipt,
+  ChannelTopicReceipt,
+  CreateChannelInput,
+  CreateChannelResult,
+} from "./channel-admin-tool.ts";
 import type { DmAuditConversationsPage, DmAuditMessagesPage, DmAuditQuery } from "./dm-audit.ts";
 import type { OperatorEscalationInput, OperatorEscalationReceipt } from "./escalation.ts";
 import { EventDeduplicator } from "./event-deduplicator.ts";
@@ -23,6 +32,15 @@ import {
 } from "./messages.ts";
 import type { ScheduleService } from "./schedules.ts";
 import { SlackCatchUp, type SlackCatchUpConfig } from "./slack-catch-up.ts";
+import {
+  createSlackChannel,
+  inviteSlackChannelMember,
+  kickSlackChannelMember,
+  listSlackChannelMembers,
+  type SlackChannelAdminDeps,
+  setSlackChannelPurpose,
+  setSlackChannelTopic,
+} from "./slack-channel-admin.ts";
 import {
   loadWorkspaceEmoji,
   publishSlackOperatorExchange,
@@ -140,6 +158,7 @@ export class SlackAgent {
       ops: this.ops,
       allowedUserIds: options.allowedUserIds,
       operatorUserIds: options.operatorUserIds,
+      dedicatedChannelIds: this.dedicatedChannelIds,
       threadReplies: this.threadReplies,
       getWorkspaceEmojiNames: () => this.workspaceEmojiNames,
       markProcessed: (message) => this.catchUp.markProcessed(message),
@@ -162,6 +181,17 @@ export class SlackAgent {
       abuse: options.abuse,
       schedules: options.schedules,
       automations: options.automations,
+      channelAdmin: {
+        members: (channel, signal) => this.listChannelMembers(channel, signal),
+        invite: (channel, userId, actor, signal) =>
+          this.inviteChannelMember(channel, userId, actor, signal),
+        kick: (channel, userId, actor, signal) =>
+          this.kickChannelMember(channel, userId, actor, signal),
+        setTopic: (channel, topic, actor, signal) =>
+          this.setChannelTopic(channel, topic, actor, signal),
+        setPurpose: (channel, purpose, actor, signal) =>
+          this.setChannelPurpose(channel, purpose, actor, signal),
+      },
       fetch: options.fetch,
       health: options.health,
       random: options.random,
@@ -218,6 +248,67 @@ export class SlackAgent {
 
   async leaveChannel(channel: string): Promise<void> {
     await this.ops.slackOperation(this.app.client.conversations.leave({ channel }));
+  }
+
+  async createChannel(
+    input: CreateChannelInput,
+    actor?: string,
+    signal?: AbortSignal,
+  ): Promise<CreateChannelResult> {
+    return createSlackChannel(this.channelAdminDeps(), input, actor, signal);
+  }
+
+  async listChannelMembers(channel: string, signal?: AbortSignal): Promise<ChannelMembersResult> {
+    return listSlackChannelMembers(this.channelAdminDeps(), channel, signal);
+  }
+
+  async inviteChannelMember(
+    channel: string,
+    userId: string,
+    actor?: string,
+    signal?: AbortSignal,
+  ): Promise<ChannelInviteReceipt> {
+    return inviteSlackChannelMember(this.channelAdminDeps(), channel, userId, actor, signal);
+  }
+
+  async kickChannelMember(
+    channel: string,
+    userId: string,
+    actor?: string,
+    signal?: AbortSignal,
+  ): Promise<ChannelKickReceipt> {
+    return kickSlackChannelMember(this.channelAdminDeps(), channel, userId, actor, signal);
+  }
+
+  async setChannelTopic(
+    channel: string,
+    topic: string,
+    actor?: string,
+    signal?: AbortSignal,
+  ): Promise<ChannelTopicReceipt> {
+    return setSlackChannelTopic(this.channelAdminDeps(), channel, topic, actor, signal);
+  }
+
+  async setChannelPurpose(
+    channel: string,
+    purpose: string,
+    actor?: string,
+    signal?: AbortSignal,
+  ): Promise<ChannelPurposeReceipt> {
+    return setSlackChannelPurpose(this.channelAdminDeps(), channel, purpose, actor, signal);
+  }
+
+  private channelAdminDeps(): SlackChannelAdminDeps {
+    return {
+      client: this.app.client,
+      ops: this.ops,
+      userDirectory: this.userDirectory,
+      botUserId: this.botUserId,
+      allowedUserIds: this.options.allowedUserIds,
+      operatorUserIds: this.options.operatorUserIds ?? new Set(),
+      dedicatedChannelIds: this.dedicatedChannelIds,
+      operatorLog: this.options.operatorLog,
+    };
   }
 
   async stop(): Promise<void> {

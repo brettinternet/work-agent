@@ -46,6 +46,7 @@ import {
   REJECTION_MESSAGES,
   type RequestStatus,
   requestUserMentions,
+  type SlackChannelAdminHandlers,
   type SlackClient,
   type SlackOperationRunner,
   userFacingAgentError,
@@ -61,6 +62,7 @@ export interface SlackRequestPipelineDeps {
   ops: SlackOperationRunner;
   allowedUserIds: ReadonlySet<string>;
   operatorUserIds?: ReadonlySet<string>;
+  dedicatedChannelIds?: ReadonlySet<string>;
   threadReplies: ThreadReplyStore;
   getWorkspaceEmojiNames: () => readonly string[];
   markProcessed: (message: Pick<InboundSlackMessage, "channel" | "messageTs">) => void;
@@ -91,6 +93,7 @@ export interface SlackRequestPipelineDeps {
   abuse?: AbuseGate;
   schedules?: ScheduleService;
   automations?: AutomationService;
+  channelAdmin?: SlackChannelAdminHandlers;
   fetch?: typeof fetch;
   health?: HealthState;
   random?: () => number;

@@ -598,4 +598,99 @@ describe("local conversation control", () => {
     await denied.stop();
     coordinator.dispose();
   });
+
+  test("handles channel admin operations over the local socket with payload validation", async () => {
+    const path = await socketPath();
+    const { coordinator } = fixture();
+    const calls: string[] = [];
+    const server = new LocalControlServer({
+      socketPath: path,
+      coordinator,
+      channelAdmin: {
+        createChannel: async (input) => {
+          calls.push(`create:${input.name}:${input.isPrivate ?? true}`);
+          return {
+            channelId: "C_NEW",
+            name: input.name,
+            isPrivate: input.isPrivate ?? true,
+            warnings: [],
+          };
+        },
+        members: async (channel) => {
+          calls.push(`members:${channel}`);
+          return {
+            channel,
+            members: [{ id: "U0OP", name: "Operator", allowed: true, operator: true }],
+            truncated: false,
+          };
+        },
+        invite: async (channel, userId) => {
+          calls.push(`invite:${channel}:${userId}`);
+          return { channel, userId, userName: "Alice" };
+        },
+        kick: async (channel, userId) => {
+          calls.push(`kick:${channel}:${userId}`);
+          return { channel, userId, userName: "Alice" };
+        },
+        setTopic: async (channel, topic) => {
+          calls.push(`topic:${channel}:${topic}`);
+          return { channel, topic };
+        },
+        setPurpose: async (channel, purpose) => {
+          calls.push(`purpose:${channel}:${purpose}`);
+          return { channel, purpose };
+        },
+      },
+    });
+    await server.start();
+    const client = await LocalClient.connect(path);
+    try {
+      expect(
+        await client.request("channel-create", {
+          name: "bot-room",
+          topic: "Ops",
+          inviteUserIds: ["U0ALICE"],
+        }),
+      ).toMatchObject({ channelId: "C_NEW", name: "bot-room", isPrivate: true });
+      expect(await client.request("channel-members", { channel: "C0123" })).toMatchObject({
+        channel: "C0123",
+      });
+      expect(
+        await client.request("channel-invite", { channel: "C0123", userId: "U0ALICE" }),
+      ).toMatchObject({ channel: "C0123", userId: "U0ALICE" });
+      expect(
+        await client.request("channel-kick", { channel: "C0123", userId: "U0ALICE" }),
+      ).toMatchObject({ channel: "C0123", userId: "U0ALICE" });
+      expect(
+        await client.request("channel-topic", { channel: "C0123", text: "New topic" }),
+      ).toEqual({ channel: "C0123", topic: "New topic" });
+      expect(
+        await client.request("channel-purpose", { channel: "C0123", text: "New purpose" }),
+      ).toEqual({ channel: "C0123", purpose: "New purpose" });
+
+      await expect(client.request("channel-create", { name: "Bad Name!" })).rejects.toThrow(
+        "Invalid channel creation parameters",
+      );
+      await expect(client.request("channel-members", { channel: "D0123" })).rejects.toThrow("C/G");
+      await expect(
+        client.request("channel-invite", { channel: "C0123", userId: "bad" }),
+      ).rejects.toThrow("U/W");
+      await expect(
+        client.request("channel-topic", { channel: "C0123", text: "x".repeat(251) }),
+      ).rejects.toThrow("1-250");
+
+      expect(calls).toEqual([
+        "create:bot-room:true",
+        "members:C0123",
+        "invite:C0123:U0ALICE",
+        "kick:C0123:U0ALICE",
+        "topic:C0123:New topic",
+        "purpose:C0123:New purpose",
+      ]);
+    } finally {
+      client.close();
+      await server.stop();
+      coordinator.dispose();
+    }
+  });
 });

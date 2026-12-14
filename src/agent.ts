@@ -52,6 +52,7 @@ export interface VisualUploadReceipt {
 }
 
 import type { AutomationActions } from "./automation-tool.ts";
+import type { ChannelAdminActions } from "./channel-admin-tool.ts";
 import type { OperatorEscalator } from "./escalation.ts";
 import { LOCAL_OPERATOR_ID } from "./local-protocol.ts";
 import type { ScheduleActions } from "./schedule-tool.ts";
@@ -59,6 +60,7 @@ import type { ScheduleActions } from "./schedule-tool.ts";
 export interface AgentConversationContext {
   schedules?: ScheduleActions;
   automations?: AutomationActions;
+  channelAdmin?: ChannelAdminActions;
   readThreadHistory?(
     options: ThreadHistoryOptions,
     signal?: AbortSignal,

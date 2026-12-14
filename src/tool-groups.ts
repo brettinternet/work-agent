@@ -10,6 +10,7 @@ import {
 import { Type } from "typebox";
 import { AGENT_LOGS_TOOL } from "./agent-logs.ts";
 import { AUTOMATION_TOOL } from "./automation-tool.ts";
+import { CHANNEL_ADMIN_TOOL } from "./channel-admin-tool.ts";
 import { DIRECT_MESSAGE_TOOL } from "./direct-message-tool.ts";
 import { ESCALATE_TO_OPERATOR_TOOL } from "./escalation.ts";
 import { GITHUB_PR_TOOL } from "./github-pr-tool.ts";
@@ -102,6 +103,13 @@ const STATIC_GROUPS: ReadonlyArray<ToolGroupSpec> = [
     id: "ops",
     summary: "Read bounded, redacted service logs (restricted to configured operators)",
     tools: [AGENT_LOGS_TOOL],
+    operatorOnly: true,
+  },
+  {
+    id: "channel_admin",
+    summary:
+      "List members, invite or remove users, and set topic or purpose on configured dedicated Slack channels (restricted to configured operators)",
+    tools: [CHANNEL_ADMIN_TOOL],
     operatorOnly: true,
   },
   {

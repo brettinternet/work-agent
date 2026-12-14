@@ -83,6 +83,169 @@ describe("work-agent argument parsing", () => {
       expect(() => parseArguments(args)).toThrow("Usage");
   });
 
+  test("parses channel admin subcommands and rejects malformed arguments", () => {
+    expect(parseArguments(["channel", "create", "bot-ops"])).toEqual({
+      command: "channel",
+      type: "channel-create",
+      name: "bot-ops",
+      isPrivate: true,
+      socketPath: undefined,
+    });
+    expect(
+      parseArguments([
+        "--socket",
+        "/tmp/a.sock",
+        "channel",
+        "create",
+        "bot-ops",
+        "--public",
+        "--topic",
+        "Daily ops",
+        "--purpose",
+        "Dedicated bot channel",
+        "--invite",
+        "U0ALICE,U0BOB",
+        "--invite",
+        "U0ALICE",
+      ]),
+    ).toEqual({
+      command: "channel",
+      type: "channel-create",
+      name: "bot-ops",
+      isPrivate: false,
+      topic: "Daily ops",
+      purpose: "Dedicated bot channel",
+      inviteUserIds: ["U0ALICE", "U0BOB"],
+      socketPath: "/tmp/a.sock",
+    });
+    expect(parseArguments(["channel", "members", "C0123"])).toEqual({
+      command: "channel",
+      type: "channel-members",
+      channelId: "C0123",
+      socketPath: undefined,
+    });
+    expect(parseArguments(["channel", "invite", "G0123", "U0ALICE"])).toEqual({
+      command: "channel",
+      type: "channel-invite",
+      channelId: "G0123",
+      userId: "U0ALICE",
+      socketPath: undefined,
+    });
+    expect(parseArguments(["channel", "kick", "C0123", "U0ALICE"])).toEqual({
+      command: "channel",
+      type: "channel-kick",
+      channelId: "C0123",
+      userId: "U0ALICE",
+      socketPath: undefined,
+    });
+    expect(parseArguments(["channel", "topic", "C0123", "Bot", "workspace"])).toEqual({
+      command: "channel",
+      type: "channel-topic",
+      channelId: "C0123",
+      text: "Bot workspace",
+      socketPath: undefined,
+    });
+    expect(parseArguments(["channel", "purpose", "G0123", "Team", "questions"])).toEqual({
+      command: "channel",
+      type: "channel-purpose",
+      channelId: "G0123",
+      text: "Team questions",
+      socketPath: undefined,
+    });
+
+    for (const args of [
+      ["channel"],
+      ["channel", "create"],
+      ["channel", "create", "Bad Name"],
+      ["channel", "create", "bot-ops", "--invite", "not-a-user"],
+      ["channel", "create", "bot-ops", "--topic"],
+      ["channel", "members", "D0123"],
+      ["channel", "invite", "C0123"],
+      ["channel", "invite", "C0123", "D0123"],
+      ["channel", "kick", "D0123", "U0ALICE"],
+      ["channel", "topic", "C0123"],
+      ["channel", "purpose", "C0123", "x".repeat(251)],
+    ]) {
+      expect(() => parseArguments(args)).toThrow("Usage");
+    }
+  });
+
+  test("executes channel admin CLI commands end-to-end against LocalControlServer", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "work-agent-cli-channel-"));
+    const sock = join(dir, "control.sock");
+    const backend: AgentBackend = {
+      run: async () => "ok",
+      dispose: () => {},
+    };
+    const queued = new QueuedAgentBackend(backend, {
+      timeoutMs: 1_000,
+      queueWaitMs: 1_000,
+      maxQueuedPerConversation: 2,
+      maxConcurrentConversations: 1,
+      maxGlobalQueue: 4,
+      maxPendingPerRequester: 4,
+      rateLimitBurst: 10,
+      rateLimitRefillMs: 1_000,
+    });
+    const coordinator = new ConversationCoordinator(queued);
+    const server = new LocalControlServer({
+      socketPath: sock,
+      coordinator,
+      channelAdmin: {
+        createChannel: async (input) => ({
+          channelId: "G0NEW",
+          name: input.name,
+          isPrivate: input.isPrivate ?? true,
+          warnings: [],
+        }),
+        members: async (channel) => ({
+          channel,
+          members: [
+            { id: "U0OP", name: "Op", handle: "op", allowed: true, operator: true },
+            { id: "U0GUEST", name: "Guest", allowed: false, operator: false },
+          ],
+          truncated: false,
+        }),
+        invite: async (channel, userId) => ({
+          channel,
+          userId,
+          userName: "Guest",
+          warning: "User U0GUEST is not in SLACK_ALLOWED_USER_IDS",
+        }),
+        kick: async (channel, userId) => ({ channel, userId, userName: "Guest" }),
+        setTopic: async (channel, topic) => ({ channel, topic }),
+        setPurpose: async (channel, purpose) => ({ channel, purpose }),
+      },
+    });
+    await server.start();
+    const lines: string[] = [];
+    const originalLog = console.log;
+    console.log = (...args: unknown[]) => lines.push(args.map(String).join(" "));
+    try {
+      await main(["--socket", sock, "channel", "create", "bot-room"]);
+      await main(["--socket", sock, "channel", "members", "G0NEW"]);
+      await main(["--socket", sock, "channel", "invite", "G0NEW", "U0GUEST"]);
+      await main(["--socket", sock, "channel", "kick", "G0NEW", "U0GUEST"]);
+      await main(["--socket", sock, "channel", "topic", "G0NEW", "New", "topic"]);
+      await main(["--socket", sock, "channel", "purpose", "G0NEW", "New", "purpose"]);
+
+      expect(lines.some((line) => line.includes("G0NEW") && line.includes("private"))).toBe(true);
+      expect(lines.some((line) => line.includes("SLACK_DEDICATED_CHANNEL_IDS"))).toBe(true);
+      expect(lines.some((line) => line.includes("U0OP Op (@op) [operator, allowed]"))).toBe(true);
+      expect(lines.some((line) => line.includes("Warning: User U0GUEST is not in"))).toBe(true);
+      expect(lines.some((line) => line.includes("Removed Guest (U0GUEST) from G0NEW"))).toBe(true);
+      expect(lines.some((line) => line.includes("Updated topic for G0NEW: New topic"))).toBe(true);
+      expect(lines.some((line) => line.includes("Updated purpose for G0NEW: New purpose"))).toBe(
+        true,
+      );
+    } finally {
+      console.log = originalLog;
+      await server.stop();
+      coordinator.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("parses automation subcommands and rejects malformed arguments", () => {
     expect(parseArguments(["automation", "list"])).toEqual({
       command: "automation",

@@ -11,6 +11,16 @@ import {
   type QueueSnapshot,
 } from "./agent.ts";
 import { AutomationService } from "./automations.ts";
+import type {
+  ChannelInviteReceipt,
+  ChannelKickReceipt,
+  ChannelMembersResult,
+  ChannelPurposeReceipt,
+  ChannelTopicReceipt,
+  CreateChannelInput,
+  CreateChannelResult,
+  LocalChannelAdminService,
+} from "./channel-admin-tool.ts";
 import type { Config } from "./config.ts";
 import { ConversationCoordinator } from "./conversation-coordinator.ts";
 import type { DmAuditConversationsPage, DmAuditMessagesPage, DmAuditQuery } from "./dm-audit.ts";
@@ -49,6 +59,20 @@ interface SlackLifecycle extends Partial<ConversationInspector> {
   publishOperatorExchange?(conversationId: string, prompt: string, response: string): Promise<void>;
   sendDirectMessage?(message: DirectMessage, requesterId?: string): Promise<DirectMessageReceipt>;
   leaveChannel?(channel: string): Promise<void>;
+  createChannel?(input: CreateChannelInput, actor?: string): Promise<CreateChannelResult>;
+  listChannelMembers?(channel: string): Promise<ChannelMembersResult>;
+  inviteChannelMember?(
+    channel: string,
+    userId: string,
+    actor?: string,
+  ): Promise<ChannelInviteReceipt>;
+  kickChannelMember?(channel: string, userId: string, actor?: string): Promise<ChannelKickReceipt>;
+  setChannelTopic?(channel: string, topic: string, actor?: string): Promise<ChannelTopicReceipt>;
+  setChannelPurpose?(
+    channel: string,
+    purpose: string,
+    actor?: string,
+  ): Promise<ChannelPurposeReceipt>;
   listDmAuditConversations?(cursor?: string): Promise<DmAuditConversationsPage>;
   auditDmMessages?(query: DmAuditQuery): Promise<DmAuditMessagesPage>;
 }
@@ -110,6 +134,7 @@ interface ApplicationDependencies {
     inspector?: ConversationInspector;
     sendDirectMessage?: (message: DirectMessage) => Promise<DirectMessageReceipt>;
     leaveChannel?: (channel: string) => Promise<void>;
+    channelAdmin?: LocalChannelAdminService;
     listDmAuditConversations?: (cursor?: string) => Promise<DmAuditConversationsPage>;
     auditDmMessages?: (query: DmAuditQuery) => Promise<DmAuditMessagesPage>;
     findPeople?: (query: string) => Promise<PersonMatch[]>;
@@ -151,6 +176,7 @@ async function defaultBackend(
     },
     schedulesEnabled: true,
     escalationEnabled: Boolean(config.escalation?.toolEnabled),
+    channelAdminEnabled: config.dedicatedChannelIds.size > 0,
     mcpProvider:
       mcpProvider ?? (config.mcp ? new McpContextProvider(config.mcp.config) : undefined),
     automationKinds: [
@@ -450,6 +476,28 @@ export async function startApplication(
         ? { sendDirectMessage: (message: DirectMessage) => slack.sendDirectMessage!(message) }
         : {}),
       ...(slack.leaveChannel ? { leaveChannel: slack.leaveChannel.bind(slack) } : {}),
+      ...(slack.createChannel &&
+      slack.listChannelMembers &&
+      slack.inviteChannelMember &&
+      slack.kickChannelMember &&
+      slack.setChannelTopic &&
+      slack.setChannelPurpose
+        ? {
+            channelAdmin: {
+              createChannel: (input: CreateChannelInput) =>
+                slack.createChannel!(input, LOCAL_OPERATOR_ID),
+              members: (channel: string) => slack.listChannelMembers!(channel),
+              invite: (channel: string, userId: string) =>
+                slack.inviteChannelMember!(channel, userId, LOCAL_OPERATOR_ID),
+              kick: (channel: string, userId: string) =>
+                slack.kickChannelMember!(channel, userId, LOCAL_OPERATOR_ID),
+              setTopic: (channel: string, topic: string) =>
+                slack.setChannelTopic!(channel, topic, LOCAL_OPERATOR_ID),
+              setPurpose: (channel: string, purpose: string) =>
+                slack.setChannelPurpose!(channel, purpose, LOCAL_OPERATOR_ID),
+            },
+          }
+        : {}),
       ...(slack.listDmAuditConversations && slack.auditDmMessages
         ? {
             listDmAuditConversations: slack.listDmAuditConversations.bind(slack),
