@@ -5,7 +5,7 @@ status: in-progress
 priority: medium
 labels: [slack, product, ux]
 created: 2026-12-14T17:34:07Z
-updated: 2026-12-14T17:36:33Z
+updated: 2026-12-14T17:45:43Z
 ---
 
 In a dedicated channel where the bot is the primary participant (for example #brett-work-agent), requiring @bot on every top-level prompt and applying the conservative shared-channel REQUEST allowlist adds unnecessary friction. slack-app-manifest.yaml already subscribes to message.channels and message.groups and grants the required history/write scopes, so no Slack app manifest change is needed.
@@ -53,9 +53,15 @@ Affected files: src/config.ts, src/application.ts, src/doctor.ts, src/messages.t
 
 ## Acceptance criteria
 
-- [ ] SLACK_DEDICATED_CHANNEL_IDS is parsed and validated as C/G channel IDs in src/config.ts, documented in .env.example and README.md, and verified for bot membership in src/doctor.ts.
-- [ ] Top-level messages in dedicated channels invoke the bot without @mention and start a thread (threadTs = event.ts), while explicit @bot mentions deduplicate cleanly and thread_broadcast stays on the existing thread.
-- [ ] Dedicated channel intent uses an opt-out blocklist (skipping no-reply, // or fyi: prefixes, acknowledgements, emoji-only chatter, and @other-user messages) with hybrid non-owner thread gating, and keeps unauthorized non-mention messages silent.
-- [ ] Dedicated channel replies use dedicated host prompt framing and a 2,500-character inline cap with out-of-band summary + full-response.md overflow, without coupling AgentBackend to Slack channel concepts.
-- [ ] SlackCatchUp handles missed top-level and thread messages in dedicated channels, prioritizes dedicated channels over generic channels, and records a per-channel first-enable watermark in app.sqlite so enabling on an existing channel never backfills pre-enable messages.
-- [ ] Unit and integration tests cover config validation, intent rules, threading/deduplication, delivery limits, and catch-up watermark/priority behavior, and task ci passes.
+- [x] SLACK_DEDICATED_CHANNEL_IDS is parsed and validated as C/G channel IDs in src/config.ts, documented in .env.example and README.md, and verified for bot membership in src/doctor.ts.
+      Evidence: Parsed and validated SLACK_DEDICATED_CHANNEL_IDS (/^[CG][A-Z0-9]+$/) in src/config.ts, documented in .env.example and README.md, and added users.conversations membership check in src/doctor.ts (verified by test/config.test.ts and test/doctor.test.ts).
+- [x] Top-level messages in dedicated channels invoke the bot without @mention and start a thread (threadTs = event.ts), while explicit @bot mentions deduplicate cleanly and thread_broadcast stays on the existing thread.
+      Evidence: Updated src/slack.ts and src/slack-transport.ts so top-level messages in dedicated channels invoke without @mention with threadTs=event.ts, explicit @bot mentions deduplicate via acceptEvent, and thread_broadcast stays on event.thread_ts (verified by test/slack.test.ts).
+- [x] Dedicated channel intent uses an opt-out blocklist (skipping no-reply, // or fyi: prefixes, acknowledgements, emoji-only chatter, and @other-user messages) with hybrid non-owner thread gating, and keeps unauthorized non-mention messages silent.
+      Evidence: Added dedicatedChannelIntent in src/messages.ts and hasOwner in src/thread-reply-store.ts with opt-out blocklist (NO_REPLY, //, fyi:/(fyi), ACKNOWLEDGEMENT, HUMAN_ADDRESSEE, TRIVIAL_CHATTER), hybrid non-owner thread guard, and silent unauthorized non-mention handling in src/slack.ts (verified by test/messages.test.ts and test/slack.test.ts).
+- [x] Dedicated channel replies use dedicated host prompt framing and a 2,500-character inline cap with out-of-band summary + full-response.md overflow, without coupling AgentBackend to Slack channel concepts.
+      Evidence: Added DEDICATED_CHANNEL_REPLY_LIMIT=2500 and DEDICATED_CHANNEL_REPLY_GUIDANCE in src/messages.ts and wired them in src/slack-request.ts and src/slack-delivery.ts with out-of-band summary + full-response.md overflow while keeping AgentBackend untouched (verified by test/messages.test.ts and test/slack.test.ts).
+- [x] SlackCatchUp handles missed top-level and thread messages in dedicated channels, prioritizes dedicated channels over generic channels, and records a per-channel first-enable watermark in app.sqlite so enabling on an existing channel never backfills pre-enable messages.
+      Evidence: Added app.sqlite v2 migration slack_dedicated_channels in src/storage/app-db.ts, ensureDedicatedSince in src/slack-catch-up-store.ts, and dedicated-channel intent/priority/watermark clamping in src/slack-catch-up.ts (verified by test/app-db.test.ts and test/slack.test.ts).
+- [x] Unit and integration tests cover config validation, intent rules, threading/deduplication, delivery limits, and catch-up watermark/priority behavior, and task ci passes.
+      Evidence: Added unit and integration tests in test/config.test.ts, test/doctor.test.ts, test/messages.test.ts, test/app-db.test.ts, and test/slack.test.ts; task ci passed (security, biome, shellcheck, prettier, tsc --noEmit, config-documents, 549/549 tests).
