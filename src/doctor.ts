@@ -151,6 +151,7 @@ export async function workspaceCredentialOverlap(
     ["the local control socket directory", dirname(config.socketPath)],
     ["the service environment file", join(homeDirectory, ".config", "work-agent", "service.env")],
     ["WORK_AGENT_MEMORY_DIR", config.memoryDir],
+    ["WORK_AGENT_LOG_DIR", config.logDir],
     ...(config.escalation?.inbox
       ? ([["WORK_AGENT_INBOX_TOKEN_FILE", config.escalation.inbox.tokenFile]] as Array<
           [string, string]
@@ -611,6 +612,13 @@ export async function runDoctor(
         "Personal agent Inbox reachability could not be checked",
       );
     }
+  }
+
+  if (config.webFetch.enabled) {
+    const scope = config.webFetch.allowedDomains?.length
+      ? `restricted to ${config.webFetch.allowedDomains.join(", ")}`
+      : "open to public HTTP(S) domains (SSRF-protected)";
+    diagnostic(diagnostics, "pass", "Web fetch", `web_fetch is enabled (${scope})`);
   }
 
   return { diagnostics, ok: diagnostics.every(({ status }) => status !== "fail") };

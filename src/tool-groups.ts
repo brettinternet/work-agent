@@ -1,4 +1,5 @@
 import {
+  type ConversationId,
   defineExtension,
   defineTool,
   type Extension,
@@ -7,6 +8,7 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
+import { AGENT_LOGS_TOOL } from "./agent-logs.ts";
 import { AUTOMATION_TOOL } from "./automation-tool.ts";
 import { DIRECT_MESSAGE_TOOL } from "./direct-message-tool.ts";
 import { ESCALATE_TO_OPERATOR_TOOL } from "./escalation.ts";
@@ -15,6 +17,7 @@ import { MEMORY_TOOL_NAMES } from "./memory-tools.ts";
 import { SCHEDULE_TOOL } from "./schedule-tool.ts";
 import { THREAD_HISTORY_TOOL } from "./thread-history-tool.ts";
 import { VISUAL_TOOL } from "./visuals.ts";
+import { WEB_FETCH_TOOL } from "./web-fetch.ts";
 
 export const ENABLE_TOOLS_TOOL = "enable_tools";
 
@@ -22,6 +25,7 @@ export interface ToolGroupSpec {
   readonly id: string;
   readonly summary: string;
   readonly tools: readonly string[];
+  readonly operatorOnly?: boolean;
 }
 
 export interface McpCatalogToolRef {
@@ -92,6 +96,18 @@ const STATIC_GROUPS: ReadonlyArray<ToolGroupSpec> = [
       "Search durable team memory (facts, conventions, projects, people) and manage operator-curated memory",
     tools: [...MEMORY_TOOL_NAMES],
   },
+  {
+    id: "ops",
+    summary: "Read bounded, redacted service logs (restricted to configured operators)",
+    tools: [AGENT_LOGS_TOOL],
+    operatorOnly: true,
+  },
+  {
+    id: "web",
+    summary:
+      "Fetch and extract readable text from public HTTP(S) URLs with SSRF protection (opt-in)",
+    tools: [WEB_FETCH_TOOL],
+  },
 ];
 
 function cleanMcpServerId(name: string): string {
@@ -115,7 +131,7 @@ export interface ToolCatalog {
   /** Resolves group IDs (or "all" / "core") into unique registered tool names. */
   resolveGroups(
     requested: readonly string[],
-    options?: { exclude?: ReadonlySet<string> },
+    options?: { exclude?: ReadonlySet<string>; isOperator?: boolean },
   ): ToolGroupResolution;
   /** Renders a compact system-prompt catalog of lazy tool groups. */
   renderCatalogPrompt(): string;
@@ -140,7 +156,12 @@ export function buildToolCatalog(
     const present = spec.tools.filter((name) => registeredSet.has(name));
     if (present.length === 0) continue;
     for (const name of present) assigned.add(name);
-    groups.push({ id: spec.id, summary: spec.summary, tools: present });
+    groups.push({
+      id: spec.id,
+      summary: spec.summary,
+      tools: present,
+      ...(spec.operatorOnly ? { operatorOnly: true } : {}),
+    });
   }
 
   // Group discovered MCP tools by their configured server name.
@@ -202,6 +223,15 @@ export function buildToolCatalog(
     groupById,
     resolveGroups(requested, options) {
       const exclude = options?.exclude;
+      const allowOperatorOnly = options?.isOperator !== false;
+      const operatorOnlyTools = new Set<string>();
+      if (!allowOperatorOnly) {
+        for (const group of groups) {
+          if (group.operatorOnly) {
+            for (const name of group.tools) operatorOnlyTools.add(name);
+          }
+        }
+      }
       const resolved = new Set<string>();
       const unknown: string[] = [];
       const matchedGroups: string[] = [];
@@ -214,9 +244,11 @@ export function buildToolCatalog(
         }
         if (key === "all") {
           for (const name of uniqueNames) {
-            if (!exclude?.has(name)) resolved.add(name);
+            if (!exclude?.has(name) && !operatorOnlyTools.has(name)) resolved.add(name);
           }
-          for (const group of groups) matchedGroups.push(group.id);
+          for (const group of groups) {
+            if (allowOperatorOnly || !group.operatorOnly) matchedGroups.push(group.id);
+          }
           continue;
         }
         if (key === "core") {
@@ -227,7 +259,7 @@ export function buildToolCatalog(
           continue;
         }
         const group = groupById.get(key);
-        if (group) {
+        if (group && (allowOperatorOnly || !group.operatorOnly)) {
           matchedGroups.push(group.id);
           for (const name of group.tools) {
             if (!exclude?.has(name)) resolved.add(name);
@@ -266,7 +298,14 @@ type EnableToolsDetails =
       added_tools: string[];
     };
 
-export function createEnableToolsTool(catalog: ToolCatalog): ToolRegistration<any, any> {
+export interface EnableToolsOptions {
+  isOperator?: (conversationId: ConversationId | undefined) => boolean;
+}
+
+export function createEnableToolsTool(
+  catalog: ToolCatalog,
+  options?: EnableToolsOptions,
+): ToolRegistration<any, any> {
   return defineTool({
     name: ENABLE_TOOLS_TOOL,
     description:
@@ -282,9 +321,12 @@ export function createEnableToolsTool(catalog: ToolCatalog): ToolRegistration<an
       { additionalProperties: false },
     ),
     replay: "safe",
-    async execute(args): Promise<ToolExecutionResult<EnableToolsDetails>> {
-      const { tools, unknown, matchedGroups } = catalog.resolveGroups(args.groups);
-      const availableGroups = catalog.groups.map((group) => group.id);
+    async execute(args, api): Promise<ToolExecutionResult<EnableToolsDetails>> {
+      const isOperator = options?.isOperator ? options.isOperator(api.conversationId) : true;
+      const { tools, unknown, matchedGroups } = catalog.resolveGroups(args.groups, { isOperator });
+      const availableGroups = catalog.groups
+        .filter((group) => isOperator || !group.operatorOnly)
+        .map((group) => group.id);
       if (unknown.length > 0 || tools.length === 0) {
         const payload = {
           error: "unknown_or_disabled_tool_groups",
@@ -316,11 +358,14 @@ export function createEnableToolsTool(catalog: ToolCatalog): ToolRegistration<an
   });
 }
 
-export function toolGroupsExtension(catalog: ToolCatalog): Extension<ToolRegistration<any, any>> {
+export function toolGroupsExtension(
+  catalog: ToolCatalog,
+  options?: EnableToolsOptions,
+): Extension<ToolRegistration<any, any>> {
   const prompt = catalog.renderCatalogPrompt();
   return defineExtension({
     name: "slack-tool-groups",
     sections: prompt ? [section("tool_groups", () => prompt)] : [],
-    tools: [createEnableToolsTool(catalog)],
+    tools: [createEnableToolsTool(catalog, options)],
   });
 }
