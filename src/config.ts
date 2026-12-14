@@ -17,12 +17,15 @@ import { validateAllowedDomainPattern } from "./web-fetch.ts";
 export type AgentMode = "read-only" | "read-write";
 export type AgentCommandMode = "off" | "brokered";
 export type AgentBackendKind = "pi";
+export type SlackUserAccessMode = "allowlist" | "workspace";
 
 export interface Config {
   slackBotToken: string;
   slackAppToken: string;
   workspace: string;
+  userAccessMode: SlackUserAccessMode;
   allowedUserIds: Set<string>;
+  blockedUserIds: Set<string>;
   operatorUserIds: Set<string>;
   dedicatedChannelIds: Set<string>;
   agentBackend: AgentBackendKind;
@@ -255,8 +258,23 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
   const slackAppToken = required(environment, "SLACK_APP_TOKEN");
   const configuredWorkspace = required(environment, "WORK_AGENT_CWD");
   const workspace = resolve(configuredWorkspace);
+  const rawUserAccessMode = optional(environment, "SLACK_USER_ACCESS") ?? "allowlist";
+  if (rawUserAccessMode !== "allowlist" && rawUserAccessMode !== "workspace") {
+    throw new Error("SLACK_USER_ACCESS must be allowlist or workspace");
+  }
+  const userAccessMode: SlackUserAccessMode = rawUserAccessMode;
+  const rawAllowedUserIds =
+    userAccessMode === "allowlist"
+      ? required(environment, "SLACK_ALLOWED_USER_IDS")
+      : (optional(environment, "SLACK_ALLOWED_USER_IDS") ?? "");
   const allowedUserIds = new Set(
-    required(environment, "SLACK_ALLOWED_USER_IDS")
+    rawAllowedUserIds
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
+  );
+  const blockedUserIds = new Set(
+    (optional(environment, "SLACK_BLOCKED_USER_IDS") ?? "")
       .split(",")
       .map((value) => value.trim())
       .filter(Boolean),
@@ -301,7 +319,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
   if (!slackAppToken.startsWith("xapp-")) {
     throw new Error("SLACK_APP_TOKEN must start with xapp-");
   }
-  if (allowedUserIds.size === 0) {
+  if (userAccessMode === "allowlist" && allowedUserIds.size === 0) {
     throw new Error("SLACK_ALLOWED_USER_IDS must contain at least one user ID");
   }
   for (const userId of allowedUserIds) {
@@ -309,9 +327,22 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
       throw new Error(`SLACK_ALLOWED_USER_IDS contains an invalid Slack member ID: ${userId}`);
     }
   }
+  for (const userId of blockedUserIds) {
+    if (!MEMBER_ID_PATTERN.test(userId)) {
+      throw new Error(`SLACK_BLOCKED_USER_IDS contains an invalid Slack member ID: ${userId}`);
+    }
+  }
   for (const operatorUserId of operatorUserIds) {
-    if (!allowedUserIds.has(operatorUserId)) {
+    if (userAccessMode === "allowlist" && !allowedUserIds.has(operatorUserId)) {
       throw new Error("SLACK_OPERATOR_USER_IDS must contain only allowed user IDs");
+    }
+    if (!MEMBER_ID_PATTERN.test(operatorUserId)) {
+      throw new Error(
+        `SLACK_OPERATOR_USER_IDS contains an invalid Slack member ID: ${operatorUserId}`,
+      );
+    }
+    if (blockedUserIds.has(operatorUserId)) {
+      throw new Error("SLACK_OPERATOR_USER_IDS cannot contain blocked user IDs");
     }
   }
   for (const channelId of dedicatedChannelIds) {
@@ -410,7 +441,9 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     slackBotToken,
     slackAppToken,
     workspace,
+    userAccessMode,
     allowedUserIds,
+    blockedUserIds,
     operatorUserIds,
     dedicatedChannelIds,
     agentBackend,

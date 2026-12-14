@@ -72,7 +72,7 @@ export class AutomationService {
       creatorId: string,
     ) => Promise<unknown>,
     private readonly now: () => number = Date.now,
-    private readonly canRun: (creatorId: string) => boolean = () => true,
+    private readonly canRun: (creatorId: string) => boolean | Promise<boolean> = () => true,
     private readonly log: LogWriter = writeStructuredLog,
   ) {
     migrateAppDatabase(this.db, this.now);
@@ -329,7 +329,7 @@ export class AutomationService {
         Date.parse(item.nextAt) > this.now()
       )
         continue;
-      if (!this.canRun(item.creatorId)) {
+      if (!(await this.canRun(item.creatorId))) {
         item.status = "paused";
         dirty = true;
         continue;

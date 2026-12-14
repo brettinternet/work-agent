@@ -39,7 +39,9 @@ describe("loadConfig", () => {
       slackBotToken: "xoxb-test",
       slackAppToken: "xapp-test",
       workspace,
+      userAccessMode: "allowlist",
       allowedUserIds: new Set(["U0123", "U0456"]),
+      blockedUserIds: new Set(),
       operatorUserIds: new Set(),
       dedicatedChannelIds: new Set(),
       agentBackend: "pi",
@@ -171,6 +173,35 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...valid, SLACK_OPERATOR_USER_IDS: "U_NOT_ALLOWED" })).toThrow(
       "SLACK_OPERATOR_USER_IDS must contain only allowed user IDs",
     );
+  });
+
+  test("supports SLACK_USER_ACCESS=workspace with optional allowlist and SLACK_BLOCKED_USER_IDS", () => {
+    const { SLACK_ALLOWED_USER_IDS: _omit, ...withoutAllowlist } = valid;
+    const config = loadConfig({
+      ...withoutAllowlist,
+      SLACK_USER_ACCESS: "workspace",
+      SLACK_OPERATOR_USER_IDS: "U0OP",
+      SLACK_BLOCKED_USER_IDS: "U0BLOCK1, W0BLOCK2",
+    });
+    expect(config.userAccessMode).toBe("workspace");
+    expect(config.allowedUserIds).toEqual(new Set());
+    expect(config.operatorUserIds).toEqual(new Set(["U0OP"]));
+    expect(config.blockedUserIds).toEqual(new Set(["U0BLOCK1", "W0BLOCK2"]));
+
+    expect(() => loadConfig({ ...valid, SLACK_USER_ACCESS: "open" })).toThrow(
+      "SLACK_USER_ACCESS must be allowlist or workspace",
+    );
+    expect(() => loadConfig({ ...valid, SLACK_BLOCKED_USER_IDS: "not-a-user" })).toThrow(
+      "SLACK_BLOCKED_USER_IDS contains an invalid Slack member ID",
+    );
+    expect(() =>
+      loadConfig({
+        ...withoutAllowlist,
+        SLACK_USER_ACCESS: "workspace",
+        SLACK_OPERATOR_USER_IDS: "U0OP",
+        SLACK_BLOCKED_USER_IDS: "U0OP",
+      }),
+    ).toThrow("SLACK_OPERATOR_USER_IDS cannot contain blocked user IDs");
   });
 
   test("validates SLACK_DEDICATED_CHANNEL_IDS as Slack C/G channel IDs", () => {

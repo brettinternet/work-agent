@@ -266,7 +266,7 @@ export async function publishSlackOperatorExchange(
 async function explicitThreadUserMentions(
   appClient: SlackClient,
   ops: SlackOperationRunner,
-  allowedUserIds: ReadonlySet<string>,
+  isUserAllowed: (userId: string) => boolean | Promise<boolean>,
   channel: string,
   threadTs: string,
   requestedMentions: ReadonlySet<string>,
@@ -288,7 +288,7 @@ async function explicitThreadUserMentions(
     );
     if (!response || !Array.isArray(response.messages)) return found;
     for (const message of response.messages as SlackHistoryMessage[]) {
-      if (!message.user || message.bot_id || !allowedUserIds.has(message.user)) {
+      if (!message.user || message.bot_id || !(await isUserAllowed(message.user))) {
         continue;
       }
       for (const mention of slackUserMentions(message.text ?? "")) {
@@ -349,7 +349,7 @@ async function publishResult(
 export interface DeliverSlackRequestDeps {
   appClient: SlackClient;
   ops: SlackOperationRunner;
-  allowedUserIds: ReadonlySet<string>;
+  isUserAllowed: (userId: string) => boolean | Promise<boolean>;
   workspaceEmojiNames: readonly string[];
   health?: HealthState;
   random?: () => number;
@@ -373,7 +373,7 @@ export async function deliverSlackRequest(
       for (const mention of await explicitThreadUserMentions(
         deps.appClient,
         deps.ops,
-        deps.allowedUserIds,
+        deps.isUserAllowed,
         message.channel,
         message.threadTs,
         unresolvedMentions,

@@ -56,6 +56,7 @@ import { migrateLegacyJsonStores } from "./storage/legacy-migration.ts";
 interface SlackLifecycle extends Partial<ConversationInspector> {
   start(): Promise<void>;
   stop(): Promise<void>;
+  isUserAllowed?(userId: string): Promise<boolean>;
   publishOperatorExchange?(conversationId: string, prompt: string, response: string): Promise<void>;
   sendDirectMessage?(message: DirectMessage, requesterId?: string): Promise<DirectMessageReceipt>;
   leaveChannel?(channel: string): Promise<void>;
@@ -354,6 +355,16 @@ export async function startApplication(
 
   const agent = new ConversationCoordinator(backend);
   let slack: SlackLifecycle;
+  const isCreatorAllowed = async (creatorId: string): Promise<boolean> => {
+    if (creatorId === LOCAL_OPERATOR_ID) return true;
+    if (config.blockedUserIds.has(creatorId) || abuse.isBlocked(creatorId)) return false;
+    if (slack.isUserAllowed) return await slack.isUserAllowed(creatorId);
+    return (
+      config.userAccessMode === "workspace" ||
+      config.operatorUserIds.has(creatorId) ||
+      config.allowedUserIds.has(creatorId)
+    );
+  };
   const schedules = new ScheduleService(
     appDb,
     (message, creatorId) => {
@@ -361,9 +372,7 @@ export async function startApplication(
       return slack.sendDirectMessage(message, creatorId);
     },
     Date.now,
-    (creatorId) =>
-      creatorId === LOCAL_OPERATOR_ID ||
-      (config.allowedUserIds.has(creatorId) && !abuse.isBlocked(creatorId)),
+    isCreatorAllowed,
     log,
   );
   const linearConfigured = Boolean(config.mcp?.config.servers.linear?.allowedTools.get_issue);
@@ -378,7 +387,7 @@ export async function startApplication(
               : {}),
           },
           async (recipientId, text, creatorId) => {
-            if (!config.allowedUserIds.has(creatorId))
+            if (!(await isCreatorAllowed(creatorId)))
               throw new Error("Automation creator is no longer allowed");
             if (!slack.sendDirectMessage) throw new Error("Direct messages are unavailable");
             const receipt = await slack.sendDirectMessage({ userId: recipientId, text }, creatorId);
@@ -397,7 +406,7 @@ export async function startApplication(
             return receipt;
           },
           Date.now,
-          (creatorId) => config.allowedUserIds.has(creatorId),
+          isCreatorAllowed,
           log,
         )
       : undefined;
@@ -448,7 +457,9 @@ export async function startApplication(
         userDirectory,
         botToken: config.slackBotToken,
         appToken: config.slackAppToken,
+        userAccessMode: config.userAccessMode,
         allowedUserIds: config.allowedUserIds,
+        blockedUserIds: config.blockedUserIds,
         operatorUserIds: config.operatorUserIds,
         dedicatedChannelIds: config.dedicatedChannelIds,
         agent,

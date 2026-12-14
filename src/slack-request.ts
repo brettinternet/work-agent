@@ -60,7 +60,7 @@ export interface SlackRequestPipelineDeps {
   appClient: SlackClient;
   agent: CancellableAgentBackend;
   ops: SlackOperationRunner;
-  allowedUserIds: ReadonlySet<string>;
+  isUserAllowed: (userId: string) => boolean | Promise<boolean>;
   operatorUserIds?: ReadonlySet<string>;
   dedicatedChannelIds?: ReadonlySet<string>;
   threadReplies: ThreadReplyStore;
@@ -266,7 +266,7 @@ export class SlackRequestPipeline {
         {
           appClient: this.deps.appClient,
           ops: this.deps.ops,
-          allowedUserIds: this.deps.allowedUserIds,
+          isUserAllowed: this.deps.isUserAllowed,
           workspaceEmojiNames: this.deps.getWorkspaceEmojiNames(),
           health: this.deps.health,
           random: this.deps.random,
@@ -278,7 +278,7 @@ export class SlackRequestPipeline {
     } finally {
       finishWorkingReaction?.();
     }
-    this.updateThreadAttention(message, execution, delivery);
+    await this.updateThreadAttention(message, execution, delivery);
     this.recordRequest(message, status, execution, delivery, startedAt);
   }
 
@@ -419,11 +419,11 @@ export class SlackRequestPipeline {
     }
   }
 
-  private updateThreadAttention(
+  private async updateThreadAttention(
     message: InboundSlackMessage,
     execution: ExecutionResult,
     delivery: DeliveryResult,
-  ): void {
+  ): Promise<void> {
     if (!message.threadTs) return;
     const id = conversationId(message.channel, message.threadTs);
     if (
@@ -434,10 +434,8 @@ export class SlackRequestPipeline {
       awaitsThreadReply(delivery.postedText)
     ) {
       const recipient = threadReplyRecipient(delivery.postedText, message.requesterId);
-      this.deps.threadReplies.set(
-        id,
-        this.deps.allowedUserIds.has(recipient) ? recipient : message.requesterId,
-      );
+      const allowed = await this.deps.isUserAllowed(recipient);
+      this.deps.threadReplies.set(id, allowed ? recipient : message.requesterId);
     } else if (message.pendingAnswer && execution.outcome !== "success") {
       this.restorePendingAnswer(message);
     } else {

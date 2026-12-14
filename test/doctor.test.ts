@@ -584,4 +584,23 @@ describe("runDoctor", () => {
         "Bot is not a member of dedicated channel(s): G0456; invite the bot or update SLACK_DEDICATED_CHANNEL_IDS",
     });
   });
+
+  test("passes without SLACK_ALLOWED_USER_IDS when SLACK_USER_ACCESS=workspace", async () => {
+    const { SLACK_ALLOWED_USER_IDS: _omit, ...withoutAllowlist } = valid;
+    const result = await runDoctor(
+      {
+        ...withoutAllowlist,
+        SLACK_USER_ACCESS: "workspace",
+        SLACK_BLOCKED_USER_IDS: "U0BLOCK",
+      },
+      dependencies(),
+    );
+    expect(result.ok).toBe(true);
+    expect(result.diagnostics).toContainEqual({
+      status: "pass",
+      check: "SLACK_USER_ACCESS",
+      message:
+        "Workspace member access enabled (guests/external users rejected, 1 blocked user(s))",
+    });
+  });
 });

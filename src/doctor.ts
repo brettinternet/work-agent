@@ -68,12 +68,7 @@ export interface BackendReadinessChecks {
   environment?: NodeJS.ProcessEnv;
 }
 
-const REQUIRED_SETTINGS = [
-  "SLACK_BOT_TOKEN",
-  "SLACK_APP_TOKEN",
-  "WORK_AGENT_CWD",
-  "SLACK_ALLOWED_USER_IDS",
-] as const;
+const REQUIRED_SETTINGS = ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "WORK_AGENT_CWD"] as const;
 
 function diagnostic(
   diagnostics: DoctorDiagnostic[],
@@ -328,13 +323,30 @@ export async function runDoctor(
   dependencies: DoctorDependencies = {},
 ): Promise<DoctorResult> {
   const diagnostics: DoctorDiagnostic[] = [];
-  const missing = REQUIRED_SETTINGS.filter((name) => !environment[name]?.trim());
-  for (const name of REQUIRED_SETTINGS) {
+  const userAccessMode = environment.SLACK_USER_ACCESS?.trim() || "allowlist";
+  const requiredSettings: readonly string[] =
+    userAccessMode === "workspace"
+      ? REQUIRED_SETTINGS
+      : [...REQUIRED_SETTINGS, "SLACK_ALLOWED_USER_IDS"];
+  const missing = requiredSettings.filter((name) => !environment[name]?.trim());
+  for (const name of requiredSettings) {
     diagnostic(
       diagnostics,
       missing.includes(name) ? "fail" : "pass",
       name,
       missing.includes(name) ? `${name} is required; set it in .env` : `${name} is set`,
+    );
+  }
+  if (userAccessMode === "workspace") {
+    const blockedCount = (environment.SLACK_BLOCKED_USER_IDS ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean).length;
+    diagnostic(
+      diagnostics,
+      "pass",
+      "SLACK_USER_ACCESS",
+      `Workspace member access enabled (guests/external users rejected${blockedCount > 0 ? `, ${blockedCount} blocked user(s)` : ""})`,
     );
   }
 

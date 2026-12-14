@@ -4605,4 +4605,64 @@ describe("SlackAgent dedicated channel administration", () => {
     ]);
     expect(sixthMutationError).toContain("At most 5 channel admin changes per request");
   });
+
+  test("workspace access mode admits full workspace members and rejects guests, external users, blocked users, and lookup failures", async () => {
+    const run = mock(async (request: { requesterId?: string }) => `ok:${request.requesterId}`);
+    const agent = new SlackAgent({
+      botToken: "xoxb-test",
+      appToken: "xapp-test",
+      userAccessMode: "workspace",
+      allowedUserIds: new Set(["U0ALLOWEDGUEST"]),
+      blockedUserIds: new Set(["U0BLOCKED"]),
+      operatorUserIds: new Set(["U0OP"]),
+      agent: backend(run),
+    });
+    app.client.auth.test.mockImplementationOnce(async () => ({
+      user_id: "U0BOT",
+      bot_id: "B0BOT",
+      team_id: "T0HOME",
+    }));
+    await agent.start();
+
+    const usersById: Record<string, Record<string, unknown>> = {
+      U0COWORKER: { id: "U0COWORKER", team_id: "T0HOME", name: "coworker" },
+      U0GUEST: { id: "U0GUEST", team_id: "T0HOME", name: "guest", is_restricted: true },
+      U0SINGLEGUEST: {
+        id: "U0SINGLEGUEST",
+        team_id: "T0HOME",
+        name: "single",
+        is_ultra_restricted: true,
+      },
+      U0STRANGER: { id: "U0STRANGER", team_id: "T0HOME", name: "stranger", is_stranger: true },
+      U0OTHERORG: { id: "U0OTHERORG", team_id: "T0EXT", name: "external" },
+      U0DELETED: { id: "U0DELETED", team_id: "T0HOME", name: "gone", deleted: true },
+      U0BLOCKED: { id: "U0BLOCKED", team_id: "T0HOME", name: "blocked" },
+    };
+    app.client.users.info.mockImplementation(async ({ user }: { user: string }) => {
+      if (user === "U0LOOKUPFAIL") throw new Error("slack_down");
+      return { user: usersById[user] };
+    });
+
+    const dm = async (id: string, user: string) =>
+      app.handlers.get("message")!({
+        body: { event_id: id },
+        event: { channel_type: "im", channel: `D_${user}`, ts: "1", user, text: "hello" },
+        client: app.client,
+      });
+
+    await dm("E_WS_1", "U0COWORKER");
+    await dm("E_WS_2", "U0ALLOWEDGUEST");
+    await dm("E_WS_3", "U0GUEST");
+    await dm("E_WS_4", "U0SINGLEGUEST");
+    await dm("E_WS_5", "U0STRANGER");
+    await dm("E_WS_6", "U0OTHERORG");
+    await dm("E_WS_7", "U0DELETED");
+    await dm("E_WS_8", "U0BLOCKED");
+    await dm("E_WS_9", "U0LOOKUPFAIL");
+
+    expect(run.mock.calls.map(([req]) => req.requesterId)).toEqual([
+      "U0COWORKER",
+      "U0ALLOWEDGUEST",
+    ]);
+  });
 });

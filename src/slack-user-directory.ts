@@ -5,6 +5,7 @@ export const DEFAULT_SLACK_USER_CACHE_MAX_ENTRIES = 2_000;
 
 export interface SlackDirectoryUser {
   id: string;
+  teamId?: string;
   email?: string;
   name?: string;
   handle?: string;
@@ -13,15 +14,22 @@ export interface SlackDirectoryUser {
   deleted?: boolean;
   isBot?: boolean;
   isAppUser?: boolean;
+  isRestricted?: boolean;
+  isUltraRestricted?: boolean;
+  isStranger?: boolean;
 }
 
 export interface RawSlackUser {
   id?: string;
+  team_id?: string;
   name?: string;
   real_name?: string;
   deleted?: boolean;
   is_bot?: boolean;
   is_app_user?: boolean;
+  is_restricted?: boolean;
+  is_ultra_restricted?: boolean;
+  is_stranger?: boolean;
   profile?: {
     email?: string;
     display_name?: string;
@@ -51,6 +59,7 @@ export function slackDirectoryUserFromApi(
   const name = displayName || realName || handle;
   return {
     id,
+    ...(user.team_id ? { teamId: user.team_id } : {}),
     ...(user.profile?.email ? { email: user.profile.email } : {}),
     ...(name ? { name } : {}),
     ...(handle ? { handle } : {}),
@@ -59,6 +68,9 @@ export function slackDirectoryUserFromApi(
     ...(user.deleted ? { deleted: true } : {}),
     ...(user.is_bot ? { isBot: true } : {}),
     ...(user.is_app_user ? { isAppUser: true } : {}),
+    ...(user.is_restricted ? { isRestricted: true } : {}),
+    ...(user.is_ultra_restricted ? { isUltraRestricted: true } : {}),
+    ...(user.is_stranger ? { isStranger: true } : {}),
   };
 }
 
@@ -77,14 +89,8 @@ export async function loadSlackUsers(
     const response = await client.users.list({ limit: 200, ...(cursor ? { cursor } : {}) });
     for (const member of response.members ?? []) {
       if (!member.id || member.deleted || member.is_bot || member.is_app_user) continue;
-      users.push({
-        id: member.id,
-        email: member.profile?.email,
-        name: member.profile?.display_name || member.real_name || member.name,
-        handle: member.name,
-        realName: member.real_name,
-        displayName: member.profile?.display_name,
-      });
+      const directoryUser = slackDirectoryUserFromApi(member as RawSlackUser);
+      if (directoryUser) users.push(directoryUser);
       if (users.length >= maxUsers) return users;
     }
     cursor = response.response_metadata?.next_cursor?.trim() || undefined;

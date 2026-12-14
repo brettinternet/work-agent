@@ -57,7 +57,7 @@ export interface SlackCatchUpDeps {
   config?: SlackCatchUpConfig;
   client: SlackClient;
   ops: SlackOperationRunner;
-  allowedUserIds: ReadonlySet<string>;
+  isUserAllowed: (userId: string) => boolean | Promise<boolean>;
   dedicatedChannelIds?: ReadonlySet<string>;
   threadReplies: ThreadReplyStore;
   listConversations?: () => Promise<ConversationSummary[]>;
@@ -261,7 +261,7 @@ export class SlackCatchUp {
           );
           for (const message of newestFirst) {
             if (this.isOwnBotMessage(message)) break;
-            const candidate = this.catchUpCandidate(target, message);
+            const candidate = await this.catchUpCandidate(target, message);
             if (!candidate) continue;
             if (!store.hasProcessed(candidate.key)) candidates.push(candidate);
             break;
@@ -269,7 +269,7 @@ export class SlackCatchUp {
         } else {
           for (const message of boundedMessages) {
             if (this.deps.ops.isStopping) return;
-            const candidate = this.catchUpCandidate(target, message);
+            const candidate = await this.catchUpCandidate(target, message);
             if (!candidate || store.hasProcessed(candidate.key)) continue;
             if ((message.reply_count ?? 0) > 0) {
               if (message.reply_users?.includes(botUserId)) continue;
@@ -366,16 +366,16 @@ export class SlackCatchUp {
     );
   }
 
-  private catchUpCandidate(
+  private async catchUpCandidate(
     target: CatchUpTarget,
     message: SlackHistoryMessage,
-  ): CatchUpCandidate | undefined {
+  ): Promise<CatchUpCandidate | undefined> {
     if (
       !message.ts ||
       !Number.isFinite(Number(message.ts)) ||
       !message.user ||
       message.bot_id ||
-      !this.deps.allowedUserIds.has(message.user)
+      !(await this.deps.isUserAllowed(message.user))
     ) {
       return undefined;
     }

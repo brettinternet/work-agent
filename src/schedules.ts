@@ -166,7 +166,7 @@ export class ScheduleService {
     private readonly db: Database,
     private readonly send: (message: DirectMessage, creatorId?: string) => Promise<unknown>,
     private readonly now: () => number = Date.now,
-    private readonly canRun: (creatorId: string) => boolean = () => true,
+    private readonly canRun: (creatorId: string) => boolean | Promise<boolean> = () => true,
     private readonly log: LogWriter = writeStructuredLog,
   ) {
     migrateAppDatabase(this.db, this.now);
@@ -416,7 +416,7 @@ export class ScheduleService {
     for (const item of this.items.values()) {
       if (this.stopped || item.status !== "active" || Date.parse(item.nextAt) > this.now())
         continue;
-      if (item.creatorId !== LOCAL_OPERATOR_ID && !this.canRun(item.creatorId)) {
+      if (item.creatorId !== LOCAL_OPERATOR_ID && !(await this.canRun(item.creatorId))) {
         const previousStatus = item.status;
         const previousNextAt = item.nextAt;
         const previousFinishedAt = item.finishedAt;

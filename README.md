@@ -76,7 +76,7 @@ Acknowledgements, side chatter, and messages addressed to others are ignored. Se
 | `!reset`             | New session (old transcript kept)      |
 | `!cancel` / `cancel` | Cancel your request (any, if operator) |
 
-**Access.** Only `SLACK_ALLOWED_USER_IDS` can invoke the bot. A denied user gets one explanation, then a `:no_entry:` reaction for ten minutes.
+**Access.** By default (`SLACK_USER_ACCESS=allowlist`), only `SLACK_ALLOWED_USER_IDS` can invoke the bot. Set `SLACK_USER_ACCESS=workspace` to admit any active, full, non-bot member of your Slack workspace while rejecting guests (`is_restricted` / `is_ultra_restricted`) and external Slack Connect users fail-closed (explicit `SLACK_ALLOWED_USER_IDS` still allow listed guests). Block specific users permanently with `SLACK_BLOCKED_USER_IDS` or at runtime with `work-agent abuse block <U...>`. A denied user gets one explanation, then a `:no_entry:` reaction for ten minutes.
 
 **Abuse protection.** Before any file download, queue slot, or session is used, the bot rejects repeated near-identical requests, obvious spam (noise, link or mention floods, repeated text, mass messaging), and unauthorized high-budget work. A rejection is explained once per conversation for ten minutes, then gets an `:x:` reaction. Repeated rejections start a temporary cooldown; cooled-down and blocked users get one notice, then silence. `!cancel` always works. See [Abuse controls and budgets](#abuse-controls-and-budgets).
 
@@ -423,14 +423,14 @@ To inspect or resume a session offline while the service is stopped, run `pi --s
 
 ## Security
 
-| Control       | Behavior                                                                                                  |
-| ------------- | --------------------------------------------------------------------------------------------------------- |
-| Invocation    | `SLACK_ALLOWED_USER_IDS` (Profile → More → Copy member ID); operators can cancel any request              |
-| Default tools | `read`, `grep`, `find`, `ls`. `read-write` adds `edit`, `write` and allows one conversation               |
-| Path scope    | Confined to `WORK_AGENT_CWD`; symlinks resolved                                                           |
-| Blocked paths | `.env`, `.env.*` (including templates), `.ssh`, `.git/`, keys, cloud creds, `.netrc`, `.npmrc`, `.pypirc` |
-| Repo `.pi/`   | Cannot inject extensions, settings, or prompts                                                            |
-| Socket        | `0600` in a `0700` dir, no TCP; any same-user process is the operator                                     |
+| Control       | Behavior                                                                                                                     |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Invocation    | `SLACK_USER_ACCESS` (`allowlist` via `SLACK_ALLOWED_USER_IDS`, or `workspace` with `SLACK_BLOCKED_USER_IDS` / `abuse block`) |
+| Default tools | `read`, `grep`, `find`, `ls`. `read-write` adds `edit`, `write` and allows one conversation                                  |
+| Path scope    | Confined to `WORK_AGENT_CWD`; symlinks resolved                                                                              |
+| Blocked paths | `.env`, `.env.*` (including templates), `.ssh`, `.git/`, keys, cloud creds, `.netrc`, `.npmrc`, `.pypirc`                    |
+| Repo `.pi/`   | Cannot inject extensions, settings, or prompts                                                                               |
+| Socket        | `0600` in a `0700` dir, no TCP; any same-user process is the operator                                                        |
 
 Path blocking isn't secret detection, so use a checkout without secrets. User-level Pi extensions, skills, and prompt templates in `~/.pi/agent` are not loaded (`noExtensions: true`); only the service's built-in tool extensions run. On macOS, brokered Git commands also run under a read-only, no-network Seatbelt profile confined to the target repository.
 

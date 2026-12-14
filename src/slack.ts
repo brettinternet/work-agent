@@ -17,6 +17,7 @@ import type {
   CreateChannelInput,
   CreateChannelResult,
 } from "./channel-admin-tool.ts";
+import type { SlackUserAccessMode } from "./config.ts";
 import type { DmAuditConversationsPage, DmAuditMessagesPage, DmAuditQuery } from "./dm-audit.ts";
 import type { OperatorEscalationInput, OperatorEscalationReceipt } from "./escalation.ts";
 import { EventDeduplicator } from "./event-deduplicator.ts";
@@ -60,7 +61,8 @@ import {
   SlackOperationRunner,
   userFacingAgentError,
 } from "./slack-transport.ts";
-import { SlackUserDirectory } from "./slack-user-directory.ts";
+import { resolveUserAllowed, type SlackUserAccessPolicy } from "./slack-user-access.ts";
+import { SlackUserDirectory, slackDirectoryUserFromApi } from "./slack-user-directory.ts";
 import { ThreadReplyStore } from "./thread-reply-store.ts";
 
 export { SlackAuthenticationError, userFacingAgentError };
@@ -68,7 +70,9 @@ export { SlackAuthenticationError, userFacingAgentError };
 interface SlackAgentOptions {
   botToken: string;
   appToken: string;
+  userAccessMode?: SlackUserAccessMode;
   allowedUserIds: ReadonlySet<string>;
+  blockedUserIds?: ReadonlySet<string>;
   operatorUserIds?: ReadonlySet<string>;
   dedicatedChannelIds?: ReadonlySet<string>;
   agent: CancellableAgentBackend;
@@ -114,6 +118,7 @@ export class SlackAgent {
   private workspaceEmojiNames: string[] = [];
   private botUserId = "";
   private botId?: string;
+  private workspaceTeamId?: string;
 
   constructor(private readonly options: SlackAgentOptions) {
     this.maxOwnedChannelThreads = Math.max(
@@ -156,7 +161,7 @@ export class SlackAgent {
       appClient: this.app.client,
       agent: options.agent,
       ops: this.ops,
-      allowedUserIds: options.allowedUserIds,
+      isUserAllowed: (userId) => this.isUserAllowed(userId),
       operatorUserIds: options.operatorUserIds,
       dedicatedChannelIds: this.dedicatedChannelIds,
       threadReplies: this.threadReplies,
@@ -202,7 +207,7 @@ export class SlackAgent {
       config: options.catchUp,
       client: this.app.client,
       ops: this.ops,
-      allowedUserIds: options.allowedUserIds,
+      isUserAllowed: (userId) => this.isUserAllowed(userId),
       dedicatedChannelIds: this.dedicatedChannelIds,
       threadReplies: this.threadReplies,
       listConversations: options.agent.listConversations
@@ -232,6 +237,7 @@ export class SlackAgent {
     if (!authentication.user_id) throw new SlackAuthenticationError();
     this.botUserId = authentication.user_id;
     this.botId = authentication.bot_id;
+    this.workspaceTeamId = authentication.team_id || undefined;
     this.workspaceEmojiNames = await loadWorkspaceEmoji(
       this.app.client,
       this.ops,
@@ -298,13 +304,34 @@ export class SlackAgent {
     return setSlackChannelPurpose(this.channelAdminDeps(), channel, purpose, actor, signal);
   }
 
+  private userAccessPolicy(): SlackUserAccessPolicy {
+    return {
+      mode: this.options.userAccessMode ?? "allowlist",
+      allowedUserIds: this.options.allowedUserIds,
+      blockedUserIds: this.options.blockedUserIds ?? new Set(),
+      operatorUserIds: this.options.operatorUserIds ?? new Set(),
+      workspaceTeamId: this.workspaceTeamId,
+    };
+  }
+
+  async isUserAllowed(userId: string, client: SlackClient = this.app.client): Promise<boolean> {
+    return resolveUserAllowed(this.userAccessPolicy(), userId, (id) =>
+      this.userDirectory.getUser(id, async (lookupId) => {
+        const response = await this.ops.bestEffortSlackOperation(
+          client.users.info({ user: lookupId }),
+        );
+        return response?.user ? slackDirectoryUserFromApi(response.user, lookupId) : undefined;
+      }),
+    );
+  }
+
   private channelAdminDeps(): SlackChannelAdminDeps {
     return {
       client: this.app.client,
       ops: this.ops,
       userDirectory: this.userDirectory,
       botUserId: this.botUserId,
-      allowedUserIds: this.options.allowedUserIds,
+      userAccess: this.userAccessPolicy(),
       operatorUserIds: this.options.operatorUserIds ?? new Set(),
       dedicatedChannelIds: this.dedicatedChannelIds,
       operatorLog: this.options.operatorLog,
@@ -388,7 +415,7 @@ export class SlackAgent {
     this.app.event("app_mention", async ({ body, event, client }) => {
       if (!event.user || event.bot_id) return;
       const threadTs = event.thread_ts ?? event.ts;
-      if (!this.options.allowedUserIds.has(event.user)) {
+      if (!(await this.isUserAllowed(event.user, client))) {
         if (this.acceptEvent(body.event_id, event.channel, event.ts, event.client_msg_id)) {
           await this.deny(client, event.channel, threadTs, event.user, event.ts);
         }
@@ -446,7 +473,7 @@ export class SlackAgent {
           ? (existingThreadTs ?? event.ts)
           : existingThreadTs;
       const clientMessageId = "client_msg_id" in event ? event.client_msg_id : undefined;
-      if (!this.options.allowedUserIds.has(event.user)) {
+      if (!(await this.isUserAllowed(event.user, client))) {
         if (
           directMessage &&
           this.acceptEvent(body.event_id, event.channel, event.ts, clientMessageId)

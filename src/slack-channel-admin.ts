@@ -14,6 +14,7 @@ import { LOCAL_OPERATOR_ID } from "./local-protocol.ts";
 import { type ChannelAdminLog, type LogWriter, writeStructuredLog } from "./log.ts";
 import { participantFromUser } from "./slack-inspection.ts";
 import { type SlackClient, type SlackOperationRunner, slackApiError } from "./slack-transport.ts";
+import { isDirectoryUserAllowed, type SlackUserAccessPolicy } from "./slack-user-access.ts";
 import {
   type SlackDirectoryUser,
   type SlackUserDirectory,
@@ -28,7 +29,7 @@ export interface SlackChannelAdminDeps {
   ops: SlackOperationRunner;
   userDirectory: SlackUserDirectory;
   botUserId: string;
-  allowedUserIds: ReadonlySet<string>;
+  userAccess: SlackUserAccessPolicy;
   operatorUserIds: ReadonlySet<string>;
   dedicatedChannelIds: ReadonlySet<string>;
   operatorLog?: LogWriter;
@@ -156,7 +157,13 @@ export function mapSlackChannelAdminError(
   return error instanceof Error ? error : new Error("Slack channel administration request failed");
 }
 
-function nonAllowedUserWarning(userId: string): string {
+function nonAllowedUserWarning(policy: SlackUserAccessPolicy, userId: string): string {
+  if (policy.blockedUserIds.has(userId)) {
+    return `User ${userId} is in SLACK_BLOCKED_USER_IDS; they can access the channel, but the bot will ignore their messages.`;
+  }
+  if (policy.mode === "workspace") {
+    return `User ${userId} is not a full workspace member (guest or external user); they can access the channel, but the bot will ignore their messages unless added to SLACK_ALLOWED_USER_IDS.`;
+  }
   return `User ${userId} is not in SLACK_ALLOWED_USER_IDS; they can access the channel, but the bot will ignore their messages until added to SLACK_ALLOWED_USER_IDS.`;
 }
 
@@ -293,7 +300,7 @@ export async function createSlackChannel(
   }
   for (const userId of inviteUserIds) {
     try {
-      await resolveInvitableUser(deps, userId);
+      const directoryUser = await resolveInvitableUser(deps, userId);
       await deps.ops.slackOperation(
         deps.client.conversations.invite({ channel: channelId, users: userId }),
       );
@@ -304,8 +311,8 @@ export async function createSlackChannel(
         actor,
         outcome: "success",
       });
-      if (!deps.allowedUserIds.has(userId)) {
-        warnings.push(nonAllowedUserWarning(userId));
+      if (!isDirectoryUserAllowed(deps.userAccess, userId, directoryUser)) {
+        warnings.push(nonAllowedUserWarning(deps.userAccess, userId));
       }
     } catch (error) {
       logChannelAdmin(deps, {
@@ -371,7 +378,7 @@ export async function listSlackChannelMembers(
       id: participant.id,
       name: participant.name,
       ...(participant.handle ? { handle: participant.handle } : {}),
-      allowed: deps.allowedUserIds.has(id),
+      allowed: isDirectoryUserAllowed(deps.userAccess, id, user),
       operator: deps.operatorUserIds.has(id),
       ...(isBot ? { isBot: true } : {}),
     });
@@ -439,7 +446,9 @@ export async function inviteSlackChannelMember(
     channel: channelId,
     userId,
     userName: participant.name,
-    ...(!deps.allowedUserIds.has(userId) ? { warning: nonAllowedUserWarning(userId) } : {}),
+    ...(!isDirectoryUserAllowed(deps.userAccess, userId, directoryUser)
+      ? { warning: nonAllowedUserWarning(deps.userAccess, userId) }
+      : {}),
   };
 }
 
