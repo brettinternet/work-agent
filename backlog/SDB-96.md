@@ -1,12 +1,12 @@
 ---
 id: SDB-96
 title: Support PDFs, broader text/code Slack attachments, and forwarded Slack messages
-status: todo
+status: in-progress
 priority: medium
 labels: [multimedia, slack, web]
 blocked_by: [SDB-94]
 created: 2026-12-16T17:47:07Z
-updated: 2026-12-16T17:47:14Z
+updated: 2026-12-16T17:59:17Z
 ---
 
 Slack file ingestion (src/slack-files.ts) currently accepts only text/plain, text/markdown, application/json, application/xml, and four raster image types; PDFs, CSVs, YAML, and source/log files are rejected with warnings. Likewise, src/web-fetch.ts rejects application/pdf URLs, and src/slack.ts ignores forwarded Slack messages and link unfurl previews in event.attachments.
