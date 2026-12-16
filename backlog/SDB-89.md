@@ -1,12 +1,12 @@
 ---
 id: SDB-89
 title: Add content-based secret redaction to workspace tool output
-status: todo
+status: in-progress
 priority: low
 labels: [security]
 related: [SDB-86]
 created: 2026-12-14T16:54:06Z
-updated: 2026-12-16T18:21:47Z
+updated: 2026-12-16T18:32:51Z
 ---
 
 src/workspace-policy.ts currently blocks sensitive workspace files by path only (src/sensitive-paths.ts) and filters grep/find/ls output by path via filterSensitiveToolOutput. A secret pasted into an ordinary source file, fixture, or log inside the workspace can still flow through read, grep, or edit (unified diff) text output to the model and Slack.
