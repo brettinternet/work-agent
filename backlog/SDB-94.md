@@ -1,11 +1,11 @@
 ---
 id: SDB-94
 title: Fit inbound and tool-returned images and add image support to web_fetch
-status: todo
+status: in-progress
 priority: medium
 labels: [multimedia, web, backend]
 created: 2026-12-16T17:45:58Z
-updated: 2026-12-16T17:45:58Z
+updated: 2026-12-16T17:48:33Z
 ---
 
 Images pasted into Slack are currently passed directly to `pi-durable` without resizing or dimension fitting, and `web_fetch` rejects all `image/*` responses. Unfitted oversized or malformed images can get committed into SQLite transcripts and cause provider 400 errors on every subsequent turn in that conversation.
