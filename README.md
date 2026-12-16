@@ -275,20 +275,20 @@ Only listed tools are registered, and calls are checked again at runtime. URLs m
 
 ## Limits
 
-| Limit                           | Default                                                                                                                          |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Concurrent conversations        | 3 (read-write: 1)                                                                                                                |
-| Queued per conversation         | 2                                                                                                                                |
-| Global queue                    | 20                                                                                                                               |
-| Active/queued per user          | 3                                                                                                                                |
-| Rate limit                      | 3 burst, 1/min                                                                                                                   |
-| Agent timeout / queue wait      | 5 min / 10 min                                                                                                                   |
-| Standard turn wall time         | 3 min                                                                                                                            |
-| Files per message               | 4                                                                                                                                |
-| Text / PDF & image / total size | 1 / 5 / 10 MiB                                                                                                                   |
-| Text types                      | `text/*` (txt, md, csv, yaml, code, logs), JSON, XML, YAML                                                                       |
-| Document types                  | PDF (bounded text extraction up to 50 pages / 32,000 chars, or PNG page rasterization up to 4 pages for scanned/image-only PDFs) |
-| Image types                     | PNG, JPEG, GIF, WebP                                                                                                             |
+| Limit                                         | Default                                                                                                                                                                           |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Concurrent conversations                      | 3 (read-write: 1)                                                                                                                                                                 |
+| Queued per conversation                       | 2                                                                                                                                                                                 |
+| Global queue                                  | 20                                                                                                                                                                                |
+| Active/queued per user                        | 3                                                                                                                                                                                 |
+| Rate limit                                    | 3 burst, 1/min                                                                                                                                                                    |
+| Agent timeout / queue wait                    | 5 min / 10 min                                                                                                                                                                    |
+| Standard turn wall time                       | 3 min                                                                                                                                                                             |
+| Files per message                             | 4                                                                                                                                                                                 |
+| Text / SVG / PDF, Office & image / total size | 1 / 1 / 5 / 10 MiB                                                                                                                                                                |
+| Text types                                    | `text/*` (txt, md, csv, yaml, code, logs), JSON, XML, YAML                                                                                                                        |
+| Document types                                | PDF (bounded text extraction up to 50 pages / 32,000 chars, or PNG page rasterization up to 4 pages for scanned/image-only PDFs), Office `.docx`, `.xlsx`, `.pptx` (32,000 chars) |
+| Image types                                   | PNG, JPEG, GIF, WebP, SVG (sanitized & rasterized to PNG), HEIC/HEIF (converted to PNG)                                                                                           |
 
 Attachments are kept in memory and never written to disk. Forwarded Slack messages and link unfurl previews are extracted as bounded untrusted context, and files attached to forwarded messages share the 4-file limit.
 
