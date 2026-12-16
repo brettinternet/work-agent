@@ -23,6 +23,7 @@
     "@earendil-works/pi-ai": "^1.10.0",
     "@earendil-works/pi-durable": "^1.10.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@napi-rs/canvas": "^1.2.1",
     "@resvg/resvg-js": "^2.6.2",
     "@slack/bolt": "^5.2.0",
     "@slack/web-api": "^8.8.0",

@@ -1,17 +1,20 @@
 import type { App } from "@slack/bolt";
 import type { AgentAttachment } from "./agent.ts";
 import { IMAGE_MEDIA_TYPES, isImageMediaType, validateImageSignature } from "./image-signature.ts";
-import { extractPdfText, PDF_LIMITS, PDF_MEDIA_TYPE } from "./pdf.ts";
+import { extractPdfContent, PDF_LIMITS, PDF_MEDIA_TYPE, PdfExtractionError } from "./pdf.ts";
 
 export { IMAGE_MEDIA_TYPES, validateImageSignature };
 
 export const SLACK_FILE_LIMITS = {
   maxFiles: 4,
+  maxImageAttachments: 4,
   maxTextBytes: 1 * 1024 * 1024,
   maxImageBytes: 5 * 1024 * 1024,
   maxPdfBytes: PDF_LIMITS.maxBytes,
   maxPdfPages: PDF_LIMITS.maxPages,
   maxPdfChars: PDF_LIMITS.maxChars,
+  maxPdfRasterPages: PDF_LIMITS.maxRasterPages,
+  maxPdfRasterBytes: PDF_LIMITS.maxRasterBytes,
   pdfTimeoutMs: PDF_LIMITS.timeoutMs,
   maxTotalBytes: 10 * 1024 * 1024,
   maxFilenameLength: 255,
@@ -72,6 +75,7 @@ export async function ingestSlackFiles(
   const attachments: AgentAttachment[] = [];
   const warnings: string[] = [];
   let totalBytes = 0;
+  let usedImages = 0;
 
   for (const [index, reference] of files.entries()) {
     if (signal?.aborted) throw signal.reason;
@@ -111,6 +115,11 @@ export async function ingestSlackFiles(
       }
 
       if (isImageMediaType(mediaType)) {
+        if (usedImages >= SLACK_FILE_LIMITS.maxImageAttachments) {
+          throw new Error(
+            `per-turn image limit (${SLACK_FILE_LIMITS.maxImageAttachments}) exceeded`,
+          );
+        }
         validateImageSignature(downloaded, mediaType);
         attachments.push({
           kind: "image",
@@ -118,15 +127,61 @@ export async function ingestSlackFiles(
           mediaType,
           data: Buffer.from(downloaded).toString("base64"),
         });
+        usedImages += 1;
       } else if (mediaType === PDF_MEDIA_TYPE) {
-        const pdf = await extractPdfText(downloaded, {
-          maxBytes: SLACK_FILE_LIMITS.maxPdfBytes,
-          maxPages: SLACK_FILE_LIMITS.maxPdfPages,
-          maxChars: SLACK_FILE_LIMITS.maxPdfChars,
-          timeoutMs: SLACK_FILE_LIMITS.pdfTimeoutMs,
-          signal,
-        });
-        attachments.push({ kind: "text", name, mediaType, text: pdf.text });
+        const remainingImages = SLACK_FILE_LIMITS.maxImageAttachments - usedImages;
+        let pdf: Awaited<ReturnType<typeof extractPdfContent>>;
+        try {
+          pdf = await extractPdfContent(downloaded, {
+            maxBytes: SLACK_FILE_LIMITS.maxPdfBytes,
+            maxPages: SLACK_FILE_LIMITS.maxPdfPages,
+            maxChars: SLACK_FILE_LIMITS.maxPdfChars,
+            rasterFallback: remainingImages > 0,
+            maxRasterPages: Math.min(
+              SLACK_FILE_LIMITS.maxPdfRasterPages,
+              Math.max(1, remainingImages),
+            ),
+            maxRasterBytes: SLACK_FILE_LIMITS.maxPdfRasterBytes,
+            timeoutMs: SLACK_FILE_LIMITS.pdfTimeoutMs,
+            signal,
+          });
+        } catch (error) {
+          if (
+            remainingImages <= 0 &&
+            error instanceof PdfExtractionError &&
+            error.code === "empty"
+          ) {
+            throw new Error(
+              `per-turn image limit (${SLACK_FILE_LIMITS.maxImageAttachments}) reached before rasterizing scanned PDF`,
+            );
+          }
+          throw error;
+        }
+        if (pdf.kind === "text") {
+          attachments.push({ kind: "text", name, mediaType, text: pdf.text });
+        } else {
+          attachments.push({
+            kind: "pdf-images",
+            name,
+            mediaType: PDF_MEDIA_TYPE,
+            ...(pdf.title ? { title: pdf.title } : {}),
+            totalPages: pdf.totalPages,
+            renderedPages: pdf.renderedPages,
+            omittedPages: pdf.omittedPages,
+            truncated: pdf.truncated,
+            pages: pdf.pages.map((page) => ({
+              pageNumber: page.pageNumber,
+              mediaType: page.mediaType,
+              data: Buffer.from(page.data).toString("base64"),
+            })),
+          });
+          usedImages += pdf.pages.length;
+          if (pdf.omittedPages > 0) {
+            warnings.push(
+              `PDF ${name} had no extractable text; rasterized ${pdf.renderedPages} of ${pdf.totalPages} pages (${pdf.omittedPages} omitted).`,
+            );
+          }
+        }
       } else {
         const text = new TextDecoder("utf-8", { fatal: true }).decode(downloaded);
         if (text.includes("\0")) throw new Error("text file contains a NUL byte");

@@ -561,6 +561,129 @@ describe("DurableAgentBackend", () => {
       await backend.close();
     }
   });
+
+  test("fits rasterized PDF page attachments from inbound Slack messages and slack_thread_file with untrusted framing and omission notes", async () => {
+    const workspace = createTempDir("work-agent-pdf-images-");
+    const oversizedPagePng = new Resvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1200"><rect width="2400" height="1200" fill="#335577"/></svg>',
+    )
+      .render()
+      .asPng();
+    const oversizedBase64 = Buffer.from(oversizedPagePng).toString("base64");
+
+    const observedContexts: Context[] = [];
+    const { models, selection } = createFauxSetup([
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage(fauxToolCall("slack_thread_file", { file_id: "F_SCAN" }), {
+          stopReason: "toolUse",
+        });
+      },
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage("Reviewed both rasterized PDFs.");
+      },
+    ]);
+
+    const backend = await DurableAgentBackend.fromStorage(workspace, new MemoryStorage(), models, {
+      modelSelection: selection,
+    });
+
+    try {
+      const reply = await backend.run({
+        conversationId: "C1:pdf-images-1",
+        requesterId: "U1",
+        prompt: "Compare this scanned PDF with the earlier thread scan.",
+        attachments: [
+          {
+            kind: "pdf-images",
+            name: "upload-scan.pdf",
+            mediaType: "application/pdf",
+            title: "Upload Scan",
+            totalPages: 5,
+            renderedPages: 2,
+            omittedPages: 3,
+            truncated: true,
+            pages: [
+              { pageNumber: 1, mediaType: "image/png", data: oversizedBase64 },
+              { pageNumber: 2, mediaType: "image/png", data: oversizedBase64 },
+            ],
+          },
+        ],
+        context: {
+          readThreadFile: async () => ({
+            kind: "pdf-images",
+            name: "thread-scan.pdf",
+            mediaType: "application/pdf",
+            title: "Thread Scan",
+            totalPages: 6,
+            renderedPages: 2,
+            omittedPages: 4,
+            truncated: true,
+            pages: [
+              { pageNumber: 1, mediaType: "image/png", data: oversizedBase64 },
+              { pageNumber: 2, mediaType: "image/png", data: oversizedBase64 },
+            ],
+          }),
+        },
+      });
+
+      expect(reply).toBe("Reviewed both rasterized PDFs.");
+
+      // Inbound Slack pdf-images attachment was framed as untrusted and fitted by fitDurableInput.
+      const userMessage = observedContexts[0]?.messages.find((m) => m.role === "user");
+      expect(userMessage?.role).toBe("user");
+      if (userMessage?.role === "user" && Array.isArray(userMessage.content)) {
+        const textPart = userMessage.content.find((c) => c.type === "text");
+        const imageParts = userMessage.content.filter((c) => c.type === "image");
+        expect(textPart?.type).toBe("text");
+        if (textPart?.type === "text") {
+          expect(textPart.text).toContain(
+            '<slack-file name="upload-scan.pdf" media-type="application/pdf" untrusted="true">',
+          );
+          expect(textPart.text).toContain("3 additional page(s) were omitted");
+        }
+        expect(imageParts).toHaveLength(2);
+        for (const img of imageParts) {
+          if (img.type === "image") {
+            expect(img.mimeType).toBe("image/png");
+            expect(img.data).not.toBe(oversizedBase64);
+          }
+        }
+      }
+
+      // slack_thread_file pdf-images result was framed with untrusted notice/omission note and fitted by createFitImagesExtension.
+      const toolResult = observedContexts[1]?.messages.find(
+        (m) => m.role === "toolResult" && m.toolName === "slack_thread_file",
+      );
+      expect(toolResult?.role === "toolResult" && toolResult.isError).toBe(false);
+      if (toolResult?.role === "toolResult") {
+        const noticePart = toolResult.content.find((c) => c.type === "text");
+        const imageParts = toolResult.content.filter((c) => c.type === "image");
+        expect(noticePart?.type).toBe("text");
+        if (noticePart?.type === "text") {
+          const parsed = JSON.parse(noticePart.text) as Record<string, unknown>;
+          expect(String(parsed.notice)).toContain("untrusted");
+          expect(parsed.file_id).toBe("F_SCAN");
+          expect(parsed.name).toBe("thread-scan.pdf");
+          expect(parsed.total_pages).toBe(6);
+          expect(parsed.rendered_pages).toBe(2);
+          expect(parsed.omitted_pages).toBe(4);
+          expect(parsed.truncated).toBe(true);
+          expect(String(parsed.omission_note)).toContain("4 additional page(s) omitted");
+        }
+        expect(imageParts).toHaveLength(2);
+        for (const img of imageParts) {
+          if (img.type === "image") {
+            expect(img.mimeType).toBe("image/png");
+            expect(img.data).not.toBe(oversizedBase64);
+          }
+        }
+      }
+    } finally {
+      await backend.close();
+    }
+  });
 });
 
 describe("Multi-provider pi-ai selection", () => {
