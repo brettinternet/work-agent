@@ -69,7 +69,7 @@ export interface SlackRequestPipelineDeps {
   markProcessed: (message: Pick<InboundSlackMessage, "channel" | "messageTs">) => void;
   readThreadHistoryPage: (
     channel: string,
-    threadTs: string,
+    threadTs: string | undefined,
     options: ThreadHistoryOptions,
     signal?: AbortSignal,
   ) => Promise<ThreadHistoryPage>;

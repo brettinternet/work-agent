@@ -145,6 +145,7 @@ export interface ConversationHistoryEntry {
   kind: "user" | "agent" | "operator";
   text: string;
   attachments?: readonly ConversationHistoryAttachment[];
+  attachmentContext?: string;
 }
 
 export interface ConversationDetails {

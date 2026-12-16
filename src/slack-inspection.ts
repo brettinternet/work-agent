@@ -10,7 +10,10 @@ import type {
 import { ingestSlackFiles } from "./slack-files.ts";
 import {
   boundedLocalText,
+  eventAttachmentContext,
+  eventFiles,
   type SlackClient,
+  type SlackHistoryFileReference,
   type SlackHistoryMessage,
   type SlackOperationRunner,
   slackDestination,
@@ -57,8 +60,9 @@ async function resolveUser(
   return participantFromUser(id, user);
 }
 
-function historyAttachments(files: SlackHistoryMessage["files"]): ConversationHistoryAttachment[] {
-  return (files ?? []).map((file) => {
+function historyAttachments(message: SlackHistoryMessage): ConversationHistoryAttachment[] {
+  const files = eventFiles(message) as SlackHistoryFileReference[];
+  return files.map((file) => {
     const id = typeof file.id === "string" ? boundedLocalText(file.id, 120) : "";
     const mediaType = typeof file.mimetype === "string" ? boundedLocalText(file.mimetype, 120) : "";
     const size =
@@ -83,7 +87,8 @@ function historyEntry(
   const operator = text.startsWith("*Local operator:*");
   const agent = Boolean(message.bot_id || message.user === botUserId) && !operator;
   const participant = message.user ? participants.get(message.user) : undefined;
-  const attachments = historyAttachments(message.files);
+  const attachments = historyAttachments(message);
+  const attachmentContext = eventAttachmentContext(message, 1_000);
   return {
     timestamp: Math.round(Number(message.ts) * 1_000),
     ...(message.user ? { authorId: message.user } : {}),
@@ -95,6 +100,7 @@ function historyEntry(
     kind: operator ? "operator" : agent ? "agent" : "user",
     text,
     ...(attachments.length > 0 ? { attachments } : {}),
+    ...(attachmentContext ? { attachmentContext } : {}),
   };
 }
 
@@ -212,20 +218,28 @@ export async function inspectSlackConversation(
 export async function readSlackThreadHistoryPage(
   deps: SlackInspectionDeps,
   channel: string,
-  threadTs: string,
+  threadTs: string | undefined,
   options: ThreadHistoryOptions,
   signal?: AbortSignal,
 ): Promise<ThreadHistoryPage> {
   if (signal?.aborted) throw signal.reason;
   const limit = Math.max(1, Math.min(50, options.limit ?? 50));
-  const response = await deps.ops.slackOperation(
-    deps.client.conversations.replies({
-      channel,
-      ts: threadTs,
-      limit,
-      ...(options.cursor ? { cursor: options.cursor } : {}),
-    }),
-  );
+  const response = threadTs
+    ? await deps.ops.slackOperation(
+        deps.client.conversations.replies({
+          channel,
+          ts: threadTs,
+          limit,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+        }),
+      )
+    : await deps.ops.slackOperation(
+        deps.client.conversations.history({
+          channel,
+          limit,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+        }),
+      );
   if (signal?.aborted) throw signal.reason;
   const messages = Array.isArray(response.messages)
     ? (response.messages as SlackHistoryMessage[])
@@ -296,7 +310,7 @@ async function conversationContainsFile(
       ? (response.messages as SlackHistoryMessage[])
       : [];
     for (const message of messages) {
-      if (message.files?.some((file) => file.id === fileId)) {
+      if (eventFiles(message).some((file) => file.id === fileId)) {
         return true;
       }
     }

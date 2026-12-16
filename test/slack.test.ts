@@ -142,7 +142,10 @@ class MockSlackApp {
       history: mock(
         async (
           _options?: Record<string, unknown>,
-        ): Promise<{ messages: Record<string, unknown>[] }> => ({ messages: [] }),
+        ): Promise<{
+          messages: Record<string, unknown>[];
+          response_metadata?: { next_cursor?: string };
+        }> => ({ messages: [] }),
       ),
     },
     users: {
@@ -369,6 +372,7 @@ describe("SlackAgent transport", () => {
           requesterId: "U_ALLOWED",
           prompt: dmPrompt("offline dm"),
           context: {
+            readThreadHistory: expect.any(Function),
             readThreadFile: expect.any(Function),
             sendDirectMessage: expect.any(Function),
             sendVisual: expect.any(Function),
@@ -1801,6 +1805,7 @@ describe("SlackAgent transport", () => {
         requesterId: "U_ALLOWED",
         prompt: dmPrompt("dm request"),
         context: {
+          readThreadHistory: expect.any(Function),
           readThreadFile: expect.any(Function),
           sendDirectMessage: expect.any(Function),
           sendVisual: expect.any(Function),
@@ -3810,6 +3815,7 @@ describe("SlackAgent transport", () => {
           },
         ],
         context: {
+          readThreadHistory: expect.any(Function),
           readThreadFile: expect.any(Function),
           sendDirectMessage: expect.any(Function),
           sendVisual: expect.any(Function),
@@ -4998,11 +5004,13 @@ describe("SlackAgent dedicated channel administration", () => {
             service_name: "GitHub",
             title: "Fix memory leak (#42)",
             title_link: "https://github.com/org/repo/pull/42",
+            image_url: "https://opengraph.githubassets.com/pr-42.png",
             fallback: "Fallback preview summary",
           },
           {
             title: "Huge preview",
             title_link: "https://example.com/huge",
+            image_url: "javascript:alert(1)",
             text: "X".repeat(5_000),
           },
         ],
@@ -5029,7 +5037,135 @@ describe("SlackAgent dedicated channel administration", () => {
     expect(unfurlReq.prompt).toContain("Service: GitHub");
     expect(unfurlReq.prompt).toContain("Title: Fix memory leak (#42)");
     expect(unfurlReq.prompt).toContain("URL: https://github.com/org/repo/pull/42");
+    expect(unfurlReq.prompt).toContain("Image URL: https://opengraph.githubassets.com/pr-42.png");
+    expect(unfurlReq.prompt).not.toContain("javascript:alert(1)");
     expect(unfurlReq.prompt).toContain("Fallback preview summary");
     expect(unfurlReq.prompt).toContain("[truncated]");
+  });
+
+  test("supports DM history discovery and forwarded message attachments in thread history and readThreadFile", async () => {
+    const forwardedBody = "forwarded log content";
+    const fetcher = mock(async () => new Response(forwardedBody)) as unknown as typeof fetch;
+
+    let dmHistoryPage: unknown;
+    let threadHistoryPage: unknown;
+    let forwardedFile: unknown;
+    const run = mock(async (request: Parameters<AgentBackend["run"]>[0]) => {
+      if (request.conversationId === "dm:D1") {
+        dmHistoryPage = await request.context!.readThreadHistory!({ limit: 5 });
+      } else {
+        threadHistoryPage = await request.context!.readThreadHistory!({ limit: 5 });
+        forwardedFile = await request.context!.readThreadFile!("F_FWD");
+      }
+      return "done";
+    });
+
+    new SlackAgent({
+      botToken: "xoxb-test",
+      appToken: "xapp-test",
+      allowedUserIds: new Set(["U_ALLOWED"]),
+      agent: backend(run),
+      fetch: fetcher,
+    });
+
+    app.client.conversations.history.mockResolvedValueOnce({
+      messages: [
+        {
+          ts: "1700000010.000100",
+          user: "U_ALLOWED",
+          text: "earlier dm upload",
+          files: [{ id: "F_DM_OLD", name: "notes.txt", mimetype: "text/plain", size: 42 }],
+        },
+      ],
+      response_metadata: { next_cursor: "dm-next" },
+    });
+
+    const threadMessages = [
+      {
+        ts: "1700000020.000100",
+        user: "U_ALLOWED",
+        text: "see forwarded message",
+        attachments: [
+          {
+            is_share: true,
+            author_name: "Bob",
+            channel_name: "incidents",
+            text: "Database CPU spiked",
+            files: [{ id: "F_FWD", name: "cpu.log", mimetype: "text/plain", size: 21 }],
+          },
+        ],
+      },
+    ];
+    app.client.conversations.replies.mockResolvedValue({ messages: threadMessages });
+    app.client.files.info.mockResolvedValue({
+      ok: true,
+      file: {
+        id: "F_FWD",
+        name: "cpu.log",
+        mimetype: "text/plain",
+        size: Buffer.byteLength(forwardedBody),
+        url_private_download: "https://files.slack.com/files-pri/T1-F_FWD/download/cpu.log",
+      },
+    });
+
+    await app.handlers.get("message")!({
+      body: { event_id: "E_DM_HIST" },
+      event: {
+        channel_type: "im",
+        channel: "D1",
+        ts: "1700000015.000100",
+        user: "U_ALLOWED",
+        text: "check earlier dm file",
+      },
+      client: app.client,
+    });
+
+    await app.handlers.get("app_mention")!({
+      body: { event_id: "E_FWD_HIST" },
+      event: {
+        channel: "C1",
+        ts: "1700000025.000100",
+        thread_ts: "1700000020.000100",
+        user: "U_ALLOWED",
+        text: "<@U_BOT> read the forwarded log",
+      },
+      client: app.client,
+    });
+
+    expect(dmHistoryPage).toEqual({
+      messages: [
+        {
+          timestamp: 1700000010000,
+          authorId: "U_ALLOWED",
+          authorName: "Jane",
+          kind: "user",
+          text: "earlier dm upload",
+          attachments: [{ id: "F_DM_OLD", name: "notes.txt", mediaType: "text/plain", size: 42 }],
+        },
+      ],
+      nextCursor: "dm-next",
+    });
+
+    expect(threadHistoryPage).toEqual({
+      messages: [
+        {
+          timestamp: 1700000020000,
+          authorId: "U_ALLOWED",
+          authorName: "Jane",
+          kind: "user",
+          text: "see forwarded message",
+          attachments: [{ id: "F_FWD", name: "cpu.log", mediaType: "text/plain", size: 21 }],
+          attachmentContext: expect.stringContaining(
+            '<untrusted_slack_attachment kind="forwarded_message">',
+          ),
+        },
+      ],
+    });
+    expect(forwardedFile).toEqual({
+      kind: "text",
+      name: "cpu.log",
+      mediaType: "text/plain",
+      text: forwardedBody,
+    });
   });
 });
