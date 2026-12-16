@@ -11,6 +11,8 @@ import {
   type DirectMessage,
   type DirectMessageReceipt,
   GlobalQueueFullError,
+  type OutboundFileUpload,
+  type OutboundFileUploadReceipt,
   QueueWaitTimeoutError,
   RateLimitError,
   RequesterLimitError,
@@ -393,6 +395,9 @@ const MAX_DIRECT_MESSAGES_PER_REQUEST = 5;
 const MAX_OPERATOR_ESCALATIONS_PER_REQUEST = 1;
 const MAX_CHANNEL_ADMIN_MUTATIONS_PER_REQUEST = 5;
 export const MAX_VISUALS_PER_REQUEST = 3;
+export const MAX_OUTBOUND_FILES_PER_REQUEST = 3;
+export const MAX_OUTBOUND_FILE_BYTES = 10 * 1024 * 1024;
+export const MAX_OUTBOUND_TOTAL_BYTES_PER_REQUEST = 15 * 1024 * 1024;
 
 export interface SlackChannelAdminHandlers {
   members(channel: string, signal?: AbortSignal): Promise<ChannelMembersResult>;
@@ -452,6 +457,13 @@ export interface SlackRequestContextDeps {
     allowedUserMentions: ReadonlySet<string>,
     signal?: AbortSignal,
   ) => Promise<VisualUploadReceipt>;
+  uploadFile?: (
+    channel: string,
+    threadTs: string | undefined,
+    file: OutboundFileUpload,
+    allowedUserMentions: ReadonlySet<string>,
+    signal?: AbortSignal,
+  ) => Promise<OutboundFileUploadReceipt>;
   escalateToOperator?: (
     input: OperatorEscalationInput,
     requesterId: string,
@@ -489,6 +501,11 @@ export function buildSlackRequestContext(
     MAX_VISUALS_PER_REQUEST,
     `At most ${MAX_VISUALS_PER_REQUEST} visuals can be sent per request`,
   );
+  const countOutboundFile = perRequestLimit(
+    MAX_OUTBOUND_FILES_PER_REQUEST,
+    `At most ${MAX_OUTBOUND_FILES_PER_REQUEST} files can be uploaded per request`,
+  );
+  let uploadedFileBytes = 0;
   const countThreadFile = perRequestLimit(
     SLACK_FILE_LIMITS.maxFiles,
     `At most ${SLACK_FILE_LIMITS.maxFiles} thread files can be read per request`,
@@ -500,6 +517,7 @@ export function buildSlackRequestContext(
   const conversation = threadTs ? `${channel}:${threadTs}` : `dm:${channel}`;
   const escalate = deps.escalateToOperator;
   const sendVisual = deps.sendVisual;
+  const uploadFile = deps.uploadFile;
   const readThreadFile = deps.readThreadFile;
   const canReadHistory = Boolean(threadTs || message.directMessage);
   return {
@@ -594,6 +612,29 @@ export function buildSlackRequestContext(
           sendVisual: async (visual: VisualUpload, signal?: AbortSignal) => {
             countVisual();
             return sendVisual(channel, threadTs, visual, allowedVisualMentions, signal);
+          },
+        }
+      : {}),
+    ...(uploadFile
+      ? {
+          uploadFile: async (file: OutboundFileUpload, signal?: AbortSignal) => {
+            const bytes = file.data.byteLength;
+            if (bytes <= 0) {
+              throw new Error("Outbound file upload must not be empty");
+            }
+            if (bytes > MAX_OUTBOUND_FILE_BYTES) {
+              throw new Error(
+                `Outbound file exceeds maximum size of ${MAX_OUTBOUND_FILE_BYTES} bytes`,
+              );
+            }
+            if (uploadedFileBytes + bytes > MAX_OUTBOUND_TOTAL_BYTES_PER_REQUEST) {
+              throw new Error(
+                `Outbound file uploads exceed the ${MAX_OUTBOUND_TOTAL_BYTES_PER_REQUEST}-byte per-request limit`,
+              );
+            }
+            countOutboundFile();
+            uploadedFileBytes += bytes;
+            return uploadFile(channel, threadTs, file, allowedVisualMentions, signal);
           },
         }
       : {}),

@@ -376,6 +376,7 @@ describe("SlackAgent transport", () => {
             readThreadFile: expect.any(Function),
             sendDirectMessage: expect.any(Function),
             sendVisual: expect.any(Function),
+            uploadFile: expect.any(Function),
           },
         },
         {
@@ -387,6 +388,7 @@ describe("SlackAgent transport", () => {
             readThreadFile: expect.any(Function),
             sendDirectMessage: expect.any(Function),
             sendVisual: expect.any(Function),
+            uploadFile: expect.any(Function),
           },
         },
       ]);
@@ -598,6 +600,7 @@ describe("SlackAgent transport", () => {
           readThreadFile: expect.any(Function),
           sendDirectMessage: expect.any(Function),
           sendVisual: expect.any(Function),
+          uploadFile: expect.any(Function),
         },
       });
     } finally {
@@ -1613,6 +1616,7 @@ describe("SlackAgent transport", () => {
           readThreadFile: expect.any(Function),
           sendDirectMessage: expect.any(Function),
           sendVisual: expect.any(Function),
+          uploadFile: expect.any(Function),
         },
       },
       {
@@ -1791,6 +1795,7 @@ describe("SlackAgent transport", () => {
           readThreadFile: expect.any(Function),
           sendDirectMessage: expect.any(Function),
           sendVisual: expect.any(Function),
+          uploadFile: expect.any(Function),
         },
       },
       {
@@ -1809,6 +1814,7 @@ describe("SlackAgent transport", () => {
           readThreadFile: expect.any(Function),
           sendDirectMessage: expect.any(Function),
           sendVisual: expect.any(Function),
+          uploadFile: expect.any(Function),
         },
       },
       {
@@ -2515,6 +2521,7 @@ describe("SlackAgent transport", () => {
           readThreadFile: expect.any(Function),
           sendDirectMessage: expect.any(Function),
           sendVisual: expect.any(Function),
+          uploadFile: expect.any(Function),
         },
       },
       {
@@ -3819,6 +3826,7 @@ describe("SlackAgent transport", () => {
           readThreadFile: expect.any(Function),
           sendDirectMessage: expect.any(Function),
           sendVisual: expect.any(Function),
+          uploadFile: expect.any(Function),
         },
       },
       {

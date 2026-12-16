@@ -45,6 +45,7 @@ import {
 import {
   loadWorkspaceEmoji,
   publishSlackOperatorExchange,
+  uploadSlackFile,
   uploadSlackVisual,
 } from "./slack-delivery.ts";
 import {
@@ -196,6 +197,17 @@ export class SlackAgent {
           channel,
           threadTs,
           visual,
+          allowedUserMentions,
+          options.operatorLog,
+          signal,
+        ),
+      uploadFile: (channel, threadTs, file, allowedUserMentions, signal) =>
+        uploadSlackFile(
+          this.app.client,
+          this.ops,
+          channel,
+          threadTs,
+          file,
           allowedUserMentions,
           options.operatorLog,
           signal,

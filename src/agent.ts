@@ -68,6 +68,31 @@ export interface VisualUploadReceipt {
   error?: string;
 }
 
+export type OutboundFileMediaType =
+  | ImageMediaType
+  | "text/plain"
+  | "text/markdown"
+  | "text/csv"
+  | "application/json";
+
+export interface OutboundFileUpload {
+  data: Uint8Array;
+  filename: string;
+  mediaType: OutboundFileMediaType;
+  title?: string;
+  caption?: string;
+  altText?: string;
+}
+
+export interface OutboundFileUploadReceipt {
+  uploaded: boolean;
+  channel: string;
+  threadTs?: string;
+  filename: string;
+  bytes: number;
+  error?: string;
+}
+
 import type { AutomationActions } from "./automation-tool.ts";
 import type { ChannelAdminActions } from "./channel-admin-tool.ts";
 import type { OperatorEscalator } from "./escalation.ts";
@@ -85,6 +110,7 @@ export interface AgentConversationContext {
   readThreadFile?(fileId: string, signal?: AbortSignal): Promise<AgentAttachment>;
   sendDirectMessage?(message: DirectMessage, signal?: AbortSignal): Promise<DirectMessageReceipt>;
   sendVisual?(visual: VisualUpload, signal?: AbortSignal): Promise<VisualUploadReceipt>;
+  uploadFile?(file: OutboundFileUpload, signal?: AbortSignal): Promise<OutboundFileUploadReceipt>;
   escalateToOperator?: OperatorEscalator;
 }
 
