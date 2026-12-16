@@ -58,6 +58,13 @@ export interface SlackFileReference {
   id?: string;
 }
 
+export interface SlackHistoryFileReference extends SlackFileReference {
+  name?: string;
+  title?: string;
+  mimetype?: string;
+  size?: number;
+}
+
 export interface SlackEventAttachment {
   is_msg_unfurl?: boolean;
   is_share?: boolean;
@@ -68,11 +75,13 @@ export interface SlackEventAttachment {
   title?: string;
   title_link?: string;
   from_url?: string;
+  image_url?: string;
+  thumb_url?: string;
   pretext?: string;
   text?: string;
   fallback?: string;
   footer?: string;
-  files?: readonly SlackFileReference[];
+  files?: readonly SlackHistoryFileReference[];
 }
 
 export const SLACK_ATTACHMENT_LIMITS = {
@@ -93,9 +102,7 @@ export interface SlackHistoryMessage {
   text?: string;
   reply_count?: number;
   reply_users?: string[];
-  files?: Array<
-    SlackFileReference & { name?: string; title?: string; mimetype?: string; size?: number }
-  >;
+  files?: readonly SlackHistoryFileReference[];
   attachments?: readonly SlackEventAttachment[];
 }
 
@@ -218,7 +225,10 @@ function neutralizeAttachmentTag(value: string): string {
  * Extracts bounded, clearly delimited untrusted context from forwarded/shared Slack messages
  * (`is_share` / `is_msg_unfurl`) and link unfurl previews in `event.attachments`.
  */
-export function eventAttachmentContext(event: object): string | undefined {
+export function eventAttachmentContext(
+  event: object,
+  maxTotalChars: number = SLACK_ATTACHMENT_LIMITS.maxTotalChars,
+): string | undefined {
   const attachments = rawEventAttachments(event);
   if (attachments.length === 0) return undefined;
 
@@ -238,6 +248,8 @@ export function eventAttachmentContext(event: object): string | undefined {
     const title = sanitizeAttachmentLine(attachment.title, 300);
     const url =
       sanitizeAttachmentUrl(attachment.title_link) ?? sanitizeAttachmentUrl(attachment.from_url);
+    const imageUrl =
+      sanitizeAttachmentUrl(attachment.image_url) ?? sanitizeAttachmentUrl(attachment.thumb_url);
     const pretext = sanitizeAttachmentBody(attachment.pretext, 500);
     const text = sanitizeAttachmentBody(attachment.text, SLACK_ATTACHMENT_LIMITS.maxFieldChars);
     const fallback = sanitizeAttachmentBody(
@@ -247,7 +259,7 @@ export function eventAttachmentContext(event: object): string | undefined {
     const body = text ?? (fallback && fallback !== title ? fallback : undefined);
     const footer = sanitizeAttachmentLine(attachment.footer, 200);
 
-    if (!author && !title && !url && !pretext && !body) continue;
+    if (!author && !title && !url && !imageUrl && !pretext && !body) continue;
 
     const lines: string[] = [];
     if (author) lines.push(`Author: ${author}`);
@@ -255,6 +267,7 @@ export function eventAttachmentContext(event: object): string | undefined {
     if (service) lines.push(`Service: ${service}`);
     if (title) lines.push(`Title: ${title}`);
     if (url) lines.push(`URL: ${url}`);
+    if (imageUrl && imageUrl !== url) lines.push(`Image URL: ${imageUrl}`);
     if (pretext) lines.push(`Pretext: ${pretext}`);
     if (body) lines.push(`Text:\n${body}`);
     if (footer && (!channel || !footer.includes(channel))) {
@@ -266,7 +279,7 @@ export function eventAttachmentContext(event: object): string | undefined {
     const inner = neutralizeAttachmentTag(lines.join("\n"));
     const separatorChars = blocks.length > 0 ? 2 : 0;
     const overhead = separatorChars + openTag.length + closeTag.length + 2;
-    const remaining = SLACK_ATTACHMENT_LIMITS.maxTotalChars - usedChars - overhead;
+    const remaining = maxTotalChars - usedChars - overhead;
     if (remaining <= 0) break;
 
     if (inner.length > remaining) {
@@ -275,7 +288,7 @@ export function eventAttachmentContext(event: object): string | undefined {
       if (sliceLimit === 0) break;
       const truncatedInner = `${inner.slice(0, sliceLimit).trimEnd()}${marker}`;
       blocks.push(`${openTag}\n${truncatedInner}\n${closeTag}`);
-      usedChars = SLACK_ATTACHMENT_LIMITS.maxTotalChars;
+      usedChars = maxTotalChars;
       break;
     }
 
@@ -417,7 +430,7 @@ export interface SlackRequestContextDeps {
   channelAdmin?: SlackChannelAdminHandlers;
   readThreadHistoryPage: (
     channel: string,
-    threadTs: string,
+    threadTs: string | undefined,
     options: ThreadHistoryOptions,
     signal?: AbortSignal,
   ) => Promise<ThreadHistoryPage>;
@@ -451,7 +464,7 @@ export interface SlackRequestContextDeps {
 export function buildSlackRequestContext(
   deps: SlackRequestContextDeps,
   message: Pick<InboundSlackMessage, "channel" | "threadTs" | "requesterId"> &
-    Partial<Pick<InboundSlackMessage, "prompt">>,
+    Partial<Pick<InboundSlackMessage, "prompt" | "directMessage">>,
 ): AgentConversationContext {
   const { channel, threadTs, requesterId } = message;
   const { schedules, automations, channelAdmin } = deps;
@@ -488,8 +501,9 @@ export function buildSlackRequestContext(
   const escalate = deps.escalateToOperator;
   const sendVisual = deps.sendVisual;
   const readThreadFile = deps.readThreadFile;
+  const canReadHistory = Boolean(threadTs || message.directMessage);
   return {
-    ...(threadTs
+    ...(canReadHistory
       ? {
           readThreadHistory: (options, signal) =>
             deps.readThreadHistoryPage(channel, threadTs, options, signal),
