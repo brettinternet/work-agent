@@ -843,7 +843,7 @@ describe("work-agent output formatting", () => {
               authorName: "Jane Doe",
               kind: "user",
               text: "Ship it",
-              attachments: ["plan.txt"],
+              attachments: [{ id: "F_PLAN", name: "plan.txt", mediaType: "text/plain", size: 120 }],
             },
           ],
         },

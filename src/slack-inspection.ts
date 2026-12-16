@@ -1,10 +1,13 @@
 import type {
+  AgentAttachment,
   ConversationDetails,
+  ConversationHistoryAttachment,
   ConversationHistoryEntry,
   ConversationParticipant,
   ThreadHistoryOptions,
   ThreadHistoryPage,
 } from "./agent.ts";
+import { ingestSlackFiles } from "./slack-files.ts";
 import {
   boundedLocalText,
   type SlackClient,
@@ -54,6 +57,23 @@ async function resolveUser(
   return participantFromUser(id, user);
 }
 
+function historyAttachments(files: SlackHistoryMessage["files"]): ConversationHistoryAttachment[] {
+  return (files ?? []).map((file) => {
+    const id = typeof file.id === "string" ? boundedLocalText(file.id, 120) : "";
+    const mediaType = typeof file.mimetype === "string" ? boundedLocalText(file.mimetype, 120) : "";
+    const size =
+      typeof file.size === "number" && Number.isSafeInteger(file.size) && file.size >= 0
+        ? file.size
+        : undefined;
+    return {
+      ...(id ? { id } : {}),
+      name: boundedLocalText(file.name || file.title || file.mimetype || "attachment", 200),
+      ...(mediaType ? { mediaType } : {}),
+      ...(size !== undefined ? { size } : {}),
+    };
+  });
+}
+
 function historyEntry(
   message: SlackHistoryMessage,
   participants: ReadonlyMap<string, ConversationParticipant>,
@@ -63,9 +83,7 @@ function historyEntry(
   const operator = text.startsWith("*Local operator:*");
   const agent = Boolean(message.bot_id || message.user === botUserId) && !operator;
   const participant = message.user ? participants.get(message.user) : undefined;
-  const attachments = (message.files ?? []).map((file) =>
-    boundedLocalText(file.name ?? file.title ?? file.mimetype ?? "attachment", 200),
-  );
+  const attachments = historyAttachments(message.files);
   return {
     timestamp: Math.round(Number(message.ts) * 1_000),
     ...(message.user ? { authorId: message.user } : {}),
@@ -234,4 +252,93 @@ export async function readSlackThreadHistoryPage(
       .map((message) => historyEntry(message, participantById, deps.botUserId)),
     ...(nextCursor ? { nextCursor } : {}),
   };
+}
+
+const MAX_CONVERSATION_FILE_SCAN_PAGES = 10;
+const SLACK_FILE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+export interface SlackThreadFileDeps {
+  client: SlackClient;
+  ops: SlackOperationRunner;
+  botToken: string;
+  fetch?: typeof fetch;
+}
+
+async function conversationContainsFile(
+  client: SlackClient,
+  ops: SlackOperationRunner,
+  channel: string,
+  threadTs: string | undefined,
+  fileId: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_CONVERSATION_FILE_SCAN_PAGES; page++) {
+    if (signal?.aborted) throw signal.reason;
+    const response = threadTs
+      ? await ops.slackOperation(
+          client.conversations.replies({
+            channel,
+            ts: threadTs,
+            limit: 100,
+            ...(cursor ? { cursor } : {}),
+          }),
+        )
+      : await ops.slackOperation(
+          client.conversations.history({
+            channel,
+            limit: 100,
+            ...(cursor ? { cursor } : {}),
+          }),
+        );
+    if (signal?.aborted) throw signal.reason;
+    const messages = Array.isArray(response.messages)
+      ? (response.messages as SlackHistoryMessage[])
+      : [];
+    for (const message of messages) {
+      if (message.files?.some((file) => file.id === fileId)) {
+        return true;
+      }
+    }
+    cursor = response.response_metadata?.next_cursor || undefined;
+    if (!cursor) break;
+  }
+  return false;
+}
+
+export async function readSlackThreadFile(
+  deps: SlackThreadFileDeps,
+  channel: string,
+  threadTs: string | undefined,
+  fileId: string,
+  signal?: AbortSignal,
+): Promise<AgentAttachment> {
+  if (signal?.aborted) throw signal.reason;
+  const normalized = fileId.trim();
+  if (!SLACK_FILE_ID_PATTERN.test(normalized)) {
+    throw new Error("Invalid Slack file ID");
+  }
+  const found = await conversationContainsFile(
+    deps.client,
+    deps.ops,
+    channel,
+    threadTs,
+    normalized,
+    signal,
+  );
+  if (!found) {
+    throw new Error(`Slack file ${normalized} was not found in this conversation`);
+  }
+  const result = await ingestSlackFiles(
+    deps.client,
+    deps.botToken,
+    [{ id: normalized }],
+    deps.fetch,
+    signal,
+  );
+  const attachment = result.attachments[0];
+  if (!attachment) {
+    throw new Error(result.warnings[0] ?? `Failed to read Slack file ${normalized}`);
+  }
+  return attachment;
 }

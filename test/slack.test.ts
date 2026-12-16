@@ -103,7 +103,13 @@ class MockSlackApp {
     },
     reactions: { add: mock(async () => ({})), remove: mock(async () => ({})) },
     files: {
-      info: mock(async () => ({ ok: true })),
+      info: mock(
+        async (_options?: {
+          file?: string;
+        }): Promise<{ ok: boolean; file?: Record<string, unknown> }> => ({
+          ok: true,
+        }),
+      ),
       uploadV2: mock(async (_options: Record<string, unknown>) => ({ ok: true })),
     },
     conversations: {
@@ -124,7 +130,12 @@ class MockSlackApp {
       setPurpose: mock(async () => ({ ok: true })),
       info: mock(async () => ({ channel: { name: "engineering" } })),
       replies: mock(
-        async (): Promise<{ messages: Record<string, unknown>[] }> => ({
+        async (
+          _options?: Record<string, unknown>,
+        ): Promise<{
+          messages: Record<string, unknown>[];
+          response_metadata?: { next_cursor?: string };
+        }> => ({
           messages: [],
         }),
       ),
@@ -358,6 +369,7 @@ describe("SlackAgent transport", () => {
           requesterId: "U_ALLOWED",
           prompt: dmPrompt("offline dm"),
           context: {
+            readThreadFile: expect.any(Function),
             sendDirectMessage: expect.any(Function),
             sendVisual: expect.any(Function),
           },
@@ -368,6 +380,7 @@ describe("SlackAgent transport", () => {
           prompt: channelPrompt("offline mention"),
           context: {
             readThreadHistory: expect.any(Function),
+            readThreadFile: expect.any(Function),
             sendDirectMessage: expect.any(Function),
             sendVisual: expect.any(Function),
           },
@@ -578,6 +591,7 @@ describe("SlackAgent transport", () => {
         prompt: channelPrompt("actually missed"),
         context: {
           readThreadHistory: expect.any(Function),
+          readThreadFile: expect.any(Function),
           sendDirectMessage: expect.any(Function),
           sendVisual: expect.any(Function),
         },
@@ -1592,6 +1606,7 @@ describe("SlackAgent transport", () => {
         prompt: channelPrompt("request"),
         context: {
           readThreadHistory: expect.any(Function),
+          readThreadFile: expect.any(Function),
           sendDirectMessage: expect.any(Function),
           sendVisual: expect.any(Function),
         },
@@ -1769,6 +1784,7 @@ describe("SlackAgent transport", () => {
         prompt: channelPrompt("thread request"),
         context: {
           readThreadHistory: expect.any(Function),
+          readThreadFile: expect.any(Function),
           sendDirectMessage: expect.any(Function),
           sendVisual: expect.any(Function),
         },
@@ -1785,6 +1801,7 @@ describe("SlackAgent transport", () => {
         requesterId: "U_ALLOWED",
         prompt: dmPrompt("dm request"),
         context: {
+          readThreadFile: expect.any(Function),
           sendDirectMessage: expect.any(Function),
           sendVisual: expect.any(Function),
         },
@@ -1816,7 +1833,15 @@ describe("SlackAgent transport", () => {
     createAgent(run);
     app.client.conversations.replies.mockImplementationOnce(async () => ({
       messages: [
-        { ts: "1700000000.000100", user: "U_ALLOWED", text: "First decision" },
+        {
+          ts: "1700000000.000100",
+          user: "U_ALLOWED",
+          text: "First decision",
+          files: [
+            { id: "F_SCREENSHOT", name: "screenshot.png", mimetype: "image/png", size: 2048 },
+            { title: "Fallback title", mimetype: "text/plain" },
+          ],
+        },
         { ts: "1700000001.000100", bot_id: "B1", user: "U_BOT", text: "Earlier answer" },
       ],
       response_metadata: { next_cursor: "page-2" },
@@ -1841,11 +1866,223 @@ describe("SlackAgent transport", () => {
     });
     expect(history).toMatchObject({
       messages: [
-        { authorName: "Jane", kind: "user", text: "First decision" },
+        {
+          authorName: "Jane",
+          kind: "user",
+          text: "First decision",
+          attachments: [
+            { id: "F_SCREENSHOT", name: "screenshot.png", mediaType: "image/png", size: 2048 },
+            { name: "Fallback title", mediaType: "text/plain" },
+          ],
+        },
         { authorName: "Agent", kind: "agent", text: "Earlier answer" },
       ],
       nextCursor: "page-2",
     });
+  });
+
+  test("reads earlier files in the active Slack thread or DM with fail-closed scoping and per-request limits", async () => {
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const filesById: Record<string, { file: Record<string, unknown>; body: Uint8Array | string }> =
+      {
+        F_TXT: {
+          file: {
+            id: "F_TXT",
+            name: "trace.log",
+            mimetype: "text/plain",
+            size: 10,
+            url_private_download: "https://files.slack.com/files-pri/T1-F_TXT/download/trace.log",
+          },
+          body: "stacktrace",
+        },
+        F_IMG: {
+          file: {
+            id: "F_IMG",
+            name: "shot.png",
+            mimetype: "image/png",
+            size: png.length,
+            url_private_download: "https://files.slack.com/files-pri/T1-F_IMG/download/shot.png",
+          },
+          body: png,
+        },
+        F_DM_TXT: {
+          file: {
+            id: "F_DM_TXT",
+            name: "dm.txt",
+            mimetype: "text/plain",
+            size: 7,
+            url_private_download: "https://files.slack.com/files-pri/T1-F_DM_TXT/download/dm.txt",
+          },
+          body: "dm note",
+        },
+        F_OTHER: {
+          file: {
+            id: "F_OTHER",
+            name: "secret.txt",
+            mimetype: "text/plain",
+            size: 6,
+            url_private_download:
+              "https://files.slack.com/files-pri/T1-F_OTHER/download/secret.txt",
+          },
+          body: "secret",
+        },
+      };
+    const fetcher = mock(async (url: URL | RequestInfo) => {
+      const target = String(url);
+      const match = Object.values(filesById).find(
+        (entry) => entry.file.url_private_download === target,
+      );
+      if (!match) return new Response("missing", { status: 404 });
+      return new Response(typeof match.body === "string" ? match.body : Buffer.from(match.body));
+    }) as unknown as typeof fetch;
+
+    const threadResults: unknown[] = [];
+    const dmResults: unknown[] = [];
+    const run = mock(async (request: Parameters<AgentBackend["run"]>[0]) => {
+      const readFile = request.context!.readThreadFile!;
+      if (request.conversationId === "C1:1700000000.000100") {
+        threadResults.push(await readFile("F_TXT"));
+        threadResults.push(await readFile("F_IMG"));
+        threadResults.push(await readFile("F_OTHER").catch((error) => error));
+        threadResults.push(await readFile("F_API_ERR").catch((error) => error));
+        // 5th call hits the per-request limit (4) before any Slack API call.
+        threadResults.push(await readFile("F_TXT").catch((error) => error));
+      } else {
+        dmResults.push(await readFile("F_DM_TXT"));
+        dmResults.push(await readFile("F_OTHER").catch((error) => error));
+      }
+      return "done";
+    });
+
+    new SlackAgent({
+      botToken: "xoxb-test",
+      appToken: "xapp-test",
+      allowedUserIds: new Set(["U_ALLOWED"]),
+      agent: backend(run),
+      fetch: fetcher,
+    });
+    app.client.files.info.mockImplementation(async (args?: { file?: string }) => {
+      const entry = args?.file ? filesById[args.file] : undefined;
+      return entry ? { ok: true, file: entry.file } : { ok: false };
+    });
+
+    let repliesCall = 0;
+    app.client.conversations.replies.mockImplementation(async (args?: Record<string, unknown>) => {
+      const cursor = typeof args?.cursor === "string" ? args.cursor : undefined;
+      repliesCall++;
+      // Call 1 & 2: paginated lookup for F_TXT (found on page 2)
+      if (repliesCall === 1) {
+        return {
+          messages: [{ ts: "1700000000.000100", user: "U_ALLOWED", text: "page 1" }],
+          response_metadata: { next_cursor: "c2" },
+        };
+      }
+      if (repliesCall === 2) {
+        expect(cursor).toBe("c2");
+        return {
+          messages: [
+            {
+              ts: "1700000001.000100",
+              user: "U_ALLOWED",
+              text: "page 2",
+              files: [{ id: "F_TXT", name: "trace.log", mimetype: "text/plain", size: 10 }],
+            },
+          ],
+        };
+      }
+      // Call 3: lookup for F_IMG
+      if (repliesCall === 3) {
+        return {
+          messages: [
+            {
+              ts: "1700000000.000100",
+              user: "U_ALLOWED",
+              text: "img",
+              files: [{ id: "F_IMG", name: "shot.png", mimetype: "image/png", size: png.length }],
+            },
+          ],
+        };
+      }
+      // Call 4: lookup for F_OTHER (not in this thread)
+      if (repliesCall === 4) {
+        return {
+          messages: [{ ts: "1700000000.000100", user: "U_ALLOWED", text: "only this thread" }],
+        };
+      }
+      // Call 5: Slack API failure -> fail closed
+      throw new Error("slack_api_unavailable");
+    });
+
+    await app.handlers.get("app_mention")!({
+      body: { event_id: "E_THREAD_FILE" },
+      event: {
+        user: "U_ALLOWED",
+        text: "<@U_BOT> inspect the earlier screenshot and log",
+        channel: "C1",
+        ts: "1700000002.000100",
+        thread_ts: "1700000000.000100",
+      },
+      client: client(),
+    });
+
+    expect(threadResults[0]).toEqual({
+      kind: "text",
+      name: "trace.log",
+      mediaType: "text/plain",
+      text: "stacktrace",
+    });
+    expect(threadResults[1]).toEqual({
+      kind: "image",
+      name: "shot.png",
+      mediaType: "image/png",
+      data: Buffer.from(png).toString("base64"),
+    });
+    expect((threadResults[2] as Error).message).toContain("not found in this conversation");
+    expect((threadResults[3] as Error).message).toContain("slack_api_unavailable");
+    expect((threadResults[4] as Error).message).toContain("At most 4 thread files");
+    // F_OTHER and F_API_ERR must never trigger files.info; 5th call must never hit replies.
+    expect(app.client.files.info.mock.calls.map((c) => c[0])).toEqual([
+      { file: "F_TXT" },
+      { file: "F_IMG" },
+    ]);
+    expect(repliesCall).toBe(5);
+
+    // DM scoping uses conversations.history instead of conversations.replies.
+    app.client.conversations.history.mockImplementation(async () => ({
+      messages: [
+        {
+          ts: "1700000010.000100",
+          user: "U_ALLOWED",
+          text: "earlier dm file",
+          files: [{ id: "F_DM_TXT", name: "dm.txt", mimetype: "text/plain", size: 7 }],
+        },
+      ],
+    }));
+
+    await app.handlers.get("message")!({
+      body: { event_id: "E_DM_FILE" },
+      event: {
+        user: "U_ALLOWED",
+        text: "check the earlier dm file",
+        channel: "D1",
+        channel_type: "im",
+        ts: "1700000011.000100",
+      },
+      client: client(),
+    });
+
+    expect(dmResults[0]).toEqual({
+      kind: "text",
+      name: "dm.txt",
+      mediaType: "text/plain",
+      text: "dm note",
+    });
+    expect((dmResults[1] as Error).message).toContain("not found in this conversation");
+    expect(app.client.files.info.mock.calls.map((c) => c[0])).toEqual([
+      { file: "F_TXT" },
+      { file: "F_IMG" },
+      { file: "F_DM_TXT" },
+    ]);
   });
 
   test("lets the agent send attributed, sanitized, bounded direct messages", async () => {
@@ -2270,6 +2507,7 @@ describe("SlackAgent transport", () => {
         prompt: channelPrompt("Please broadcast the follow up"),
         context: {
           readThreadHistory: expect.any(Function),
+          readThreadFile: expect.any(Function),
           sendDirectMessage: expect.any(Function),
           sendVisual: expect.any(Function),
         },
@@ -3572,6 +3810,7 @@ describe("SlackAgent transport", () => {
           },
         ],
         context: {
+          readThreadFile: expect.any(Function),
           sendDirectMessage: expect.any(Function),
           sendVisual: expect.any(Function),
         },

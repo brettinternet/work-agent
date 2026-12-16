@@ -52,7 +52,11 @@ import {
   listSlackDmAuditConversations,
   sendSlackDirectMessage,
 } from "./slack-dm.ts";
-import { inspectSlackConversation, readSlackThreadHistoryPage } from "./slack-inspection.ts";
+import {
+  inspectSlackConversation,
+  readSlackThreadFile,
+  readSlackThreadHistoryPage,
+} from "./slack-inspection.ts";
 import { SlackRequestPipeline } from "./slack-request.ts";
 import {
   eventFiles,
@@ -169,6 +173,19 @@ export class SlackAgent {
       markProcessed: (message) => this.catchUp.markProcessed(message),
       readThreadHistoryPage: (channel, threadTs, opts, signal) =>
         readSlackThreadHistoryPage(this.inspectionDeps(), channel, threadTs, opts, signal),
+      readThreadFile: (channel, threadTs, fileId, signal) =>
+        readSlackThreadFile(
+          {
+            client: this.app.client,
+            ops: this.ops,
+            botToken: options.botToken,
+            fetch: options.fetch,
+          },
+          channel,
+          threadTs,
+          fileId,
+          signal,
+        ),
       sendDirectMessage: (directMessage, requesterId, signal) =>
         this.sendDirectMessage(directMessage, requesterId, signal),
       sendVisual: (channel, threadTs, visual, allowedUserMentions, signal) =>

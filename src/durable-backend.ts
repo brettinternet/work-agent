@@ -58,7 +58,12 @@ import { buildAgentModels, type ModelSelection, resolveModelSelection } from "./
 import { SCHEDULE_TOOL, slackScheduleTool } from "./schedule-tool.ts";
 import { migrateAppDatabase } from "./storage/app-db.ts";
 import { type OwnedStore, openStore } from "./storage/store.ts";
-import { slackThreadHistoryTool, THREAD_HISTORY_TOOL } from "./thread-history-tool.ts";
+import {
+  slackThreadFileTool,
+  slackThreadHistoryTool,
+  THREAD_FILE_TOOL,
+  THREAD_HISTORY_TOOL,
+} from "./thread-history-tool.ts";
 import {
   buildToolCatalog,
   ENABLE_TOOLS_TOOL,
@@ -85,6 +90,7 @@ const LOCAL_TOOLS = new Set([
   ...BROKERED_TOOLS,
   REPO_FUN_TOOL,
   THREAD_HISTORY_TOOL,
+  THREAD_FILE_TOOL,
   DIRECT_MESSAGE_TOOL,
   VISUAL_TOOL,
   ESCALATE_TO_OPERATOR_TOOL,
@@ -384,6 +390,7 @@ export class DurableAgentBackend implements AgentBackend {
     const contextToolNames = [
       ...(mcpCatalog?.map((tool) => tool.localName) ?? []),
       THREAD_HISTORY_TOOL,
+      THREAD_FILE_TOOL,
       DIRECT_MESSAGE_TOOL,
       VISUAL_TOOL,
       ...(schedulesEnabled ? [SCHEDULE_TOOL] : []),
@@ -423,6 +430,13 @@ export class DurableAgentBackend implements AgentBackend {
       const reader = turn.context?.readThreadHistory;
       if (!reader) throw new Error("Slack thread history is unavailable for this request");
       return reader(params, signal);
+    });
+
+    const threadFileExtension = slackThreadFileTool((fileId, signal, conversationId) => {
+      const turn = requireActiveTurn(conversationId);
+      const reader = turn.context?.readThreadFile;
+      if (!reader) throw new Error("Slack thread files are unavailable for this request");
+      return reader(fileId, signal);
     });
 
     const directMessageExtension = slackDirectMessageTool((message, signal, conversationId) => {
@@ -484,6 +498,7 @@ export class DurableAgentBackend implements AgentBackend {
       registry.install(mcpContextTools(options.mcpProvider, mcpCatalog));
     }
     registry.install(threadHistoryExtension);
+    registry.install(threadFileExtension);
     registry.install(directMessageExtension);
     registry.install(visualExtension);
     if (schedulesEnabled) {

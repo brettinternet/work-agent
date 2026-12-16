@@ -16,7 +16,7 @@ import { ESCALATE_TO_OPERATOR_TOOL } from "./escalation.ts";
 import { GITHUB_PR_TOOL } from "./github-pr-tool.ts";
 import { MEMORY_READ_TOOL_NAMES, MEMORY_WRITE_TOOL_NAMES } from "./memory-tools.ts";
 import { SCHEDULE_TOOL } from "./schedule-tool.ts";
-import { THREAD_HISTORY_TOOL } from "./thread-history-tool.ts";
+import { THREAD_FILE_TOOL, THREAD_HISTORY_TOOL } from "./thread-history-tool.ts";
 import { VISUAL_TOOL } from "./visuals.ts";
 import { WEB_FETCH_TOOL } from "./web-fetch.ts";
 
@@ -44,6 +44,7 @@ const CORE_TOOL_NAMES = new Set([
   "write",
   "git_inspect",
   THREAD_HISTORY_TOOL,
+  THREAD_FILE_TOOL,
   ...MEMORY_READ_TOOL_NAMES,
   ENABLE_TOOLS_TOOL,
 ]);

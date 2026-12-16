@@ -44,12 +44,14 @@ export async function ingestSlackFiles(
   botToken: string,
   files: readonly SlackFileReference[],
   fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<SlackFileIngestionResult> {
   const attachments: AgentAttachment[] = [];
   const warnings: string[] = [];
   let totalBytes = 0;
 
   for (const [index, reference] of files.entries()) {
+    if (signal?.aborted) throw signal.reason;
     if (index >= SLACK_FILE_LIMITS.maxFiles) {
       warnings.push(
         `Ignored additional file: at most ${SLACK_FILE_LIMITS.maxFiles} files are allowed.`,
@@ -63,6 +65,7 @@ export async function ingestSlackFiles(
 
     try {
       const response = await client.files.info({ file: reference.id });
+      if (signal?.aborted) throw signal.reason;
       const file = response.file as SlackFileInfo | undefined;
       if (!file) throw new Error("Slack returned no file metadata");
 
@@ -79,7 +82,7 @@ export async function ingestSlackFiles(
 
       const url = validateDownloadUrl(file.url_private_download ?? file.url_private);
       const downloadLimit = Math.min(byteLimit, SLACK_FILE_LIMITS.maxTotalBytes - totalBytes);
-      const downloaded = await downloadFile(url, botToken, downloadLimit, fetchImpl);
+      const downloaded = await downloadFile(url, botToken, downloadLimit, fetchImpl, signal);
       if (totalBytes + downloaded.byteLength > SLACK_FILE_LIMITS.maxTotalBytes) {
         throw new Error(`files exceed the ${SLACK_FILE_LIMITS.maxTotalBytes}-byte total limit`);
       }
@@ -99,6 +102,7 @@ export async function ingestSlackFiles(
       }
       totalBytes += downloaded.byteLength;
     } catch (error) {
+      if (signal?.aborted) throw signal.reason;
       const message = error instanceof Error ? error.message : String(error);
       warnings.push(`Ignored Slack file ${reference.id}: ${message}.`);
     }
@@ -157,11 +161,14 @@ async function downloadFile(
   botToken: string,
   limit: number,
   fetchImpl: typeof fetch,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
+  const timeoutSignal = AbortSignal.timeout(SLACK_FILE_LIMITS.downloadTimeoutMs);
+  const requestSignal = signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal;
   const response = await fetchImpl(url, {
     headers: { authorization: `Bearer ${botToken}` },
     redirect: "error",
-    signal: AbortSignal.timeout(SLACK_FILE_LIMITS.downloadTimeoutMs),
+    signal: requestSignal,
   });
   if (!response.ok) throw new Error(`download failed with HTTP ${response.status}`);
 

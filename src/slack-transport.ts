@@ -1,6 +1,7 @@
 import type { App } from "@slack/bolt";
 import type { RejectionReason } from "./abuse-gate.ts";
 import {
+  type AgentAttachment,
   AgentBudgetExceededError,
   AgentCancelledError,
   type AgentConversationContext,
@@ -33,6 +34,7 @@ import { LOCAL_OPERATOR_ID } from "./local-protocol.ts";
 import { type LogWriter, writeStructuredLog } from "./log.ts";
 import { slackUserMentions } from "./messages.ts";
 import type { ScheduleService } from "./schedules.ts";
+import { SLACK_FILE_LIMITS } from "./slack-files.ts";
 
 export type SlackClient = App["client"];
 
@@ -67,7 +69,9 @@ export interface SlackHistoryMessage {
   text?: string;
   reply_count?: number;
   reply_users?: string[];
-  files?: Array<SlackFileReference & { name?: string; title?: string; mimetype?: string }>;
+  files?: Array<
+    SlackFileReference & { name?: string; title?: string; mimetype?: string; size?: number }
+  >;
 }
 
 export interface SlackConversation {
@@ -251,6 +255,12 @@ export interface SlackRequestContextDeps {
     options: ThreadHistoryOptions,
     signal?: AbortSignal,
   ) => Promise<ThreadHistoryPage>;
+  readThreadFile?: (
+    channel: string,
+    threadTs: string | undefined,
+    fileId: string,
+    signal?: AbortSignal,
+  ) => Promise<AgentAttachment>;
   sendDirectMessage: (
     message: DirectMessage,
     requesterId?: string,
@@ -300,6 +310,10 @@ export function buildSlackRequestContext(
     MAX_VISUALS_PER_REQUEST,
     `At most ${MAX_VISUALS_PER_REQUEST} visuals can be sent per request`,
   );
+  const countThreadFile = perRequestLimit(
+    SLACK_FILE_LIMITS.maxFiles,
+    `At most ${SLACK_FILE_LIMITS.maxFiles} thread files can be read per request`,
+  );
   const allowedVisualMentions = new Set([
     ...(message.prompt ? slackUserMentions(message.prompt) : []),
     `<@${requesterId}>`,
@@ -307,11 +321,20 @@ export function buildSlackRequestContext(
   const conversation = threadTs ? `${channel}:${threadTs}` : `dm:${channel}`;
   const escalate = deps.escalateToOperator;
   const sendVisual = deps.sendVisual;
+  const readThreadFile = deps.readThreadFile;
   return {
     ...(threadTs
       ? {
           readThreadHistory: (options, signal) =>
             deps.readThreadHistoryPage(channel, threadTs, options, signal),
+        }
+      : {}),
+    ...(readThreadFile
+      ? {
+          readThreadFile: async (fileId: string, signal?: AbortSignal) => {
+            countThreadFile();
+            return readThreadFile(channel, threadTs, fileId, signal);
+          },
         }
       : {}),
     ...(schedules
