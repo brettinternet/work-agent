@@ -115,7 +115,7 @@ const STATIC_GROUPS: ReadonlyArray<ToolGroupSpec> = [
   {
     id: "web",
     summary:
-      "Fetch and extract readable text from public HTTP(S) URLs with SSRF protection (opt-in)",
+      "Fetch readable text or supported images (PNG, JPEG, GIF, WebP) from public HTTP(S) URLs with SSRF protection (opt-in)",
     tools: [WEB_FETCH_TOOL],
   },
 ];

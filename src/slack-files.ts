@@ -1,5 +1,8 @@
 import type { App } from "@slack/bolt";
-import type { AgentAttachment, ImageMediaType } from "./agent.ts";
+import type { AgentAttachment } from "./agent.ts";
+import { IMAGE_MEDIA_TYPES, isImageMediaType, validateImageSignature } from "./image-signature.ts";
+
+export { IMAGE_MEDIA_TYPES, validateImageSignature };
 
 export const SLACK_FILE_LIMITS = {
   maxFiles: 4,
@@ -16,12 +19,6 @@ const TEXT_MEDIA_TYPES = new Set([
   "text/markdown",
   "application/json",
   "application/xml",
-]);
-const IMAGE_MEDIA_TYPES = new Set<ImageMediaType>([
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
 ]);
 
 interface SlackFileReference {
@@ -87,13 +84,12 @@ export async function ingestSlackFiles(
         throw new Error(`files exceed the ${SLACK_FILE_LIMITS.maxTotalBytes}-byte total limit`);
       }
 
-      if (IMAGE_MEDIA_TYPES.has(mediaType as ImageMediaType)) {
-        const imageMediaType = mediaType as ImageMediaType;
-        validateImageSignature(downloaded, imageMediaType);
+      if (isImageMediaType(mediaType)) {
+        validateImageSignature(downloaded, mediaType);
         attachments.push({
           kind: "image",
           name,
-          mediaType: imageMediaType,
+          mediaType,
           data: Buffer.from(downloaded).toString("base64"),
         });
       } else {
@@ -127,17 +123,14 @@ function validateFilename(value: string | undefined): string {
 
 function normalizeMediaType(value: string | undefined): string {
   const mediaType = value?.split(";", 1)[0]?.trim().toLowerCase();
-  if (
-    !mediaType ||
-    (!TEXT_MEDIA_TYPES.has(mediaType) && !IMAGE_MEDIA_TYPES.has(mediaType as ImageMediaType))
-  ) {
+  if (!mediaType || (!TEXT_MEDIA_TYPES.has(mediaType) && !isImageMediaType(mediaType))) {
     throw new Error(`unsupported MIME type ${value ?? "unknown"}`);
   }
   return mediaType;
 }
 
 function byteLimitFor(mediaType: string): number {
-  return IMAGE_MEDIA_TYPES.has(mediaType as ImageMediaType)
+  return isImageMediaType(mediaType)
     ? SLACK_FILE_LIMITS.maxImageBytes
     : SLACK_FILE_LIMITS.maxTextBytes;
 }
@@ -204,21 +197,4 @@ async function downloadFile(
     offset += chunk.byteLength;
   }
   return output;
-}
-
-function validateImageSignature(data: Uint8Array, mediaType: ImageMediaType): void {
-  const startsWith = (...bytes: number[]) => bytes.every((byte, index) => data[index] === byte);
-  const valid =
-    (mediaType === "image/png" && startsWith(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) ||
-    (mediaType === "image/jpeg" && startsWith(0xff, 0xd8, 0xff)) ||
-    (mediaType === "image/gif" &&
-      (startsWith(0x47, 0x49, 0x46, 0x38, 0x37, 0x61) ||
-        startsWith(0x47, 0x49, 0x46, 0x38, 0x39, 0x61))) ||
-    (mediaType === "image/webp" &&
-      startsWith(0x52, 0x49, 0x46, 0x46) &&
-      data[8] === 0x57 &&
-      data[9] === 0x45 &&
-      data[10] === 0x42 &&
-      data[11] === 0x50);
-  if (!valid) throw new Error(`content does not match ${mediaType}`);
 }
