@@ -1,11 +1,11 @@
 ---
 id: SDB-99
 title: Allow uploading workspace images, diagrams, and generated text artifacts back to Slack
-status: todo
+status: in-progress
 priority: medium
 labels: [multimedia, slack, security]
 created: 2026-12-16T18:27:29Z
-updated: 2026-12-16T18:27:29Z
+updated: 2026-12-16T18:32:51Z
 ---
 
 Outbound Slack multimedia is currently limited to 4 fixed chart templates in slack_send_visual (bar, line, timeline, stats in src/visuals.ts). The agent cannot upload existing workspace images (e.g. screenshots or docs diagrams), rendered SVG/Mermaid diagrams, or generated text/CSV/Markdown reports back to the active Slack thread or DM.
