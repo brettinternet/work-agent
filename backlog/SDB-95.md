@@ -1,12 +1,12 @@
 ---
 id: SDB-95
 title: Allow viewing files and images from earlier messages in the current Slack thread
-status: in-progress
+status: done
 priority: medium
 labels: [multimedia, slack, security]
 blocked_by: [SDB-94]
 created: 2026-12-16T17:46:56Z
-updated: 2026-12-16T18:07:34Z
+updated: 2026-12-16T18:08:06Z
 ---
 
 Currently, src/slack-inspection.ts only records attachment filenames (attachments: ["screenshot.png"]) in thread history, and there is no way for the agent to inspect an image or file uploaded in an earlier message of the same Slack thread (for example, when a user posts a screenshot and then @mentions the bot in a follow-up reply).
