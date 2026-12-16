@@ -1,11 +1,11 @@
 ---
 id: SDB-98
 title: Support HEIC/SVG images and Office documents (.docx, .xlsx, .pptx) in Slack file ingestion
-status: in-progress
+status: done
 priority: medium
 labels: [multimedia, slack]
 created: 2026-12-16T18:27:29Z
-updated: 2026-12-16T18:48:35Z
+updated: 2026-12-16T18:51:16Z
 ---
 
 Slack file ingestion (src/slack-files.ts) currently accepts only PNG, JPEG, GIF, WebP, text/*, and PDFs. iPhone uploads frequently arrive as image/heic or image/heif, architecture diagrams as image/svg+xml, and team documents as .docx, .xlsx, or .pptx.
