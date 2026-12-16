@@ -1,11 +1,11 @@
 ---
 id: SDB-97
 title: Add rasterized page-image fallback for scanned and image-only PDFs
-status: todo
+status: in-progress
 priority: medium
 labels: [multimedia, slack, web]
 created: 2026-12-16T18:27:29Z
-updated: 2026-12-16T18:27:29Z
+updated: 2026-12-16T18:32:50Z
 ---
 
 Currently src/pdf.ts uses unpdf text-layer extraction only and fails with an empty-text error on scanned documents, Figma/Canva exports, or image-only PDFs.
