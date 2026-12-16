@@ -65,6 +65,7 @@ export interface AgentConversationContext {
     options: ThreadHistoryOptions,
     signal?: AbortSignal,
   ): Promise<ThreadHistoryPage>;
+  readThreadFile?(fileId: string, signal?: AbortSignal): Promise<AgentAttachment>;
   sendDirectMessage?(message: DirectMessage, signal?: AbortSignal): Promise<DirectMessageReceipt>;
   sendVisual?(visual: VisualUpload, signal?: AbortSignal): Promise<VisualUploadReceipt>;
   escalateToOperator?: OperatorEscalator;
@@ -130,13 +131,20 @@ export interface ConversationParticipant {
   handle?: string;
 }
 
+export interface ConversationHistoryAttachment {
+  id?: string;
+  name: string;
+  mediaType?: string;
+  size?: number;
+}
+
 export interface ConversationHistoryEntry {
   timestamp: number;
   authorId?: string;
   authorName: string;
   kind: "user" | "agent" | "operator";
   text: string;
-  attachments?: readonly string[];
+  attachments?: readonly ConversationHistoryAttachment[];
 }
 
 export interface ConversationDetails {

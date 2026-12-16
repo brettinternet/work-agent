@@ -139,4 +139,17 @@ describe("Slack file ingestion", () => {
       "does not match image/png",
     );
   });
+
+  test("propagates caller abort signal instead of swallowing cancellation into warnings", async () => {
+    const controller = new AbortController();
+    controller.abort(new Error("caller_aborted"));
+    const info = mock(async () => ({ ok: true, file: slackFile() }));
+    const client = { files: { info } } as unknown as App["client"];
+    const fetcher = mock(async () => new Response("hello")) as unknown as typeof fetch;
+
+    await expect(
+      ingestSlackFiles(client, "xoxb-test", [{ id: "F1" }], fetcher, controller.signal),
+    ).rejects.toThrow("caller_aborted");
+    expect(info).not.toHaveBeenCalled();
+  });
 });

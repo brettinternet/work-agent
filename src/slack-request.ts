@@ -73,6 +73,12 @@ export interface SlackRequestPipelineDeps {
     options: ThreadHistoryOptions,
     signal?: AbortSignal,
   ) => Promise<ThreadHistoryPage>;
+  readThreadFile?: (
+    channel: string,
+    threadTs: string | undefined,
+    fileId: string,
+    signal?: AbortSignal,
+  ) => Promise<AgentAttachment>;
   sendDirectMessage: (
     message: DirectMessage,
     requesterId?: string,

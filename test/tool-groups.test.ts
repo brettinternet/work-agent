@@ -30,7 +30,7 @@ import {
   MEMORY_WRITE_TOOL_NAMES,
 } from "../src/memory-tools.ts";
 import { SCHEDULE_TOOL } from "../src/schedule-tool.ts";
-import { THREAD_HISTORY_TOOL } from "../src/thread-history-tool.ts";
+import { THREAD_FILE_TOOL, THREAD_HISTORY_TOOL } from "../src/thread-history-tool.ts";
 import { buildToolCatalog, ENABLE_TOOLS_TOOL } from "../src/tool-groups.ts";
 
 const tempDirs: string[] = [];
@@ -146,6 +146,7 @@ describe("buildToolCatalog", () => {
       "system_info",
       "repo_fun",
       THREAD_HISTORY_TOOL,
+      THREAD_FILE_TOOL,
       DIRECT_MESSAGE_TOOL,
       SCHEDULE_TOOL,
       AUTOMATION_TOOL,
@@ -166,6 +167,7 @@ describe("buildToolCatalog", () => {
       "ls",
       "git_inspect",
       THREAD_HISTORY_TOOL,
+      THREAD_FILE_TOOL,
       ...MEMORY_READ_TOOL_NAMES,
       ENABLE_TOOLS_TOOL,
     ]);
@@ -355,6 +357,7 @@ describe("DurableAgentBackend lazy tool-group loading", () => {
         "ls",
         "git_inspect",
         THREAD_HISTORY_TOOL,
+        THREAD_FILE_TOOL,
         ...MEMORY_READ_TOOL_NAMES,
         ENABLE_TOOLS_TOOL,
       ]);

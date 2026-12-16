@@ -173,7 +173,7 @@ export function formatHistory(session: ConversationSummary): string[] {
         : "unknown time";
       lines.push(`[${time}] ${terminalLine(entry.authorName)}> ${terminalText(entry.text)}`);
       for (const attachment of entry.attachments ?? []) {
-        lines.push(`  attachment: ${terminalLine(attachment)}`);
+        lines.push(`  attachment: ${terminalLine(attachment.name)}`);
       }
     }
     lines.push("── live events ──");
