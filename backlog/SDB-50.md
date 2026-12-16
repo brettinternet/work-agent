@@ -5,7 +5,7 @@ status: draft
 priority: low
 labels: [security, architecture]
 created: 2026-12-07T16:18:17Z
-updated: 2026-12-16T18:16:45Z
+updated: 2026-12-16T18:16:50Z
 ---
 
 Fixed Git and host-inspection operations (src/brokered-commands.ts) answer questions but cannot run the repositorys own checks. The agent should be able to validate work through operator-approved project entrypoints without receiving a general shell, arbitrary executable selection, or access to service credentials.
@@ -25,7 +25,7 @@ Affected files: src/brokered-tasks.ts, src/brokered-runner.ts, src/seatbelt.ts, 
 
 ## Acceptance criteria
 
-- [ ] Configuration and doctor output show the effective approved targets and reject malformed, duplicate, or unsupported entries.
+- [ ] Configuration and doctor output show the effective approved targets, reject malformed/duplicate/unsupported entries, and fail closed when macOS sandbox-exec is unavailable.
 - [ ] Integration tests demonstrate an approved target succeeding and an unapproved target being rejected before process creation.
 - [ ] macOS security tests prove that task code cannot read service/backend credentials, sensitive workspace paths, or outside files; cannot use the network; and cannot write the workspace in read-only mode.
 - [ ] Timeout, cancellation, output-flood, symlink, subprocess, and attempted environment-leak tests pass, and logs contain no command output or secrets.
