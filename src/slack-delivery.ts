@@ -1,5 +1,12 @@
-import type { VisualUpload, VisualUploadReceipt } from "./agent.ts";
+import type {
+  OutboundFileMediaType,
+  OutboundFileUpload,
+  OutboundFileUploadReceipt,
+  VisualUpload,
+  VisualUploadReceipt,
+} from "./agent.ts";
 import type { HealthState } from "./health.ts";
+import { isImageMediaType } from "./image-signature.ts";
 import { type LogWriter, writeStructuredLog } from "./log.ts";
 import {
   CHANNEL_REPLY_LIMIT,
@@ -180,6 +187,119 @@ export async function uploadSlackVisual(
       channel,
       ...(threadTs ? { threadTs } : {}),
       bytes: visual.png.byteLength,
+      error: type,
+    };
+  }
+}
+
+const MEDIA_TYPE_EXTENSIONS: Record<OutboundFileMediaType, readonly string[]> = {
+  "image/png": [".png"],
+  "image/jpeg": [".jpg", ".jpeg"],
+  "image/gif": [".gif"],
+  "image/webp": [".webp"],
+  "text/markdown": [".md"],
+  "text/csv": [".csv"],
+  "application/json": [".json"],
+  "text/plain": [".txt"],
+};
+
+const MAX_OUTBOUND_FILENAME_STEM = 80;
+const MAX_OUTBOUND_TITLE_LENGTH = 120;
+
+/**
+ * Strips path segments, control characters, and unsafe punctuation from an outbound filename
+ * and enforces an extension matching the validated media type.
+ */
+export function sanitizeOutboundFilename(raw: string, mediaType: OutboundFileMediaType): string {
+  const allowedExtensions = MEDIA_TYPE_EXTENSIONS[mediaType];
+  const defaultExt = allowedExtensions[0] ?? ".txt";
+
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ASCII/Unicode control characters from filenames
+  const stripped = raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
+  const leaf = stripped.split(/[/\\]/).pop() ?? "";
+  const cleaned = leaf
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[._-]+|[._-]+$/g, "");
+
+  const lower = cleaned.toLowerCase();
+  const matchedExt = allowedExtensions.find((ext) => lower.endsWith(ext));
+  const rawStem = matchedExt
+    ? cleaned.slice(0, cleaned.length - matchedExt.length)
+    : cleaned.replace(/\.[A-Za-z0-9]+$/, "");
+  const stem = rawStem.replace(/^[._-]+|[._-]+$/g, "").slice(0, MAX_OUTBOUND_FILENAME_STEM);
+
+  return `${stem || "attachment"}${matchedExt ?? defaultExt}`;
+}
+
+function sanitizeOutboundTitle(raw: string | undefined, fallback: string): string {
+  const cleaned = (raw ?? "")
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip control characters from Slack file titles
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_OUTBOUND_TITLE_LENGTH);
+  return cleaned || fallback;
+}
+
+/**
+ * Uploads a validated image or generated text file directly to the active Slack thread or DM.
+ * Uploads are not retried to avoid duplicate files, and failures return a fallback receipt
+ * so the agent can complete its text reply without crashing the turn.
+ */
+export async function uploadSlackFile(
+  client: SlackClient,
+  ops: SlackOperationRunner,
+  channel: string,
+  threadTs: string | undefined,
+  file: OutboundFileUpload,
+  allowedUserMentions: ReadonlySet<string> = new Set(),
+  operatorLog?: LogWriter,
+  signal?: AbortSignal,
+): Promise<OutboundFileUploadReceipt> {
+  if (signal?.aborted) throw signal.reason;
+  const filename = sanitizeOutboundFilename(file.filename, file.mediaType);
+  const title = sanitizeOutboundTitle(file.title, filename);
+  const altText = isImageMediaType(file.mediaType)
+    ? sanitizeOutboundTitle(file.altText ?? file.title, filename)
+    : undefined;
+  const initialComment = file.caption?.trim()
+    ? formatSlackText(file.caption.trim(), allowedUserMentions)
+    : undefined;
+
+  try {
+    await ops.slackOperation(
+      client.files.uploadV2({
+        ...(threadTs ? { channel_id: channel, thread_ts: threadTs } : { channel_id: channel }),
+        file: Buffer.from(file.data),
+        filename,
+        title,
+        ...(altText ? { alt_text: altText } : {}),
+        ...(initialComment ? { initial_comment: initialComment } : {}),
+      }),
+    );
+    return {
+      uploaded: true,
+      channel,
+      ...(threadTs ? { threadTs } : {}),
+      filename,
+      bytes: file.data.byteLength,
+    };
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason;
+    const type = errorType(error);
+    (operatorLog ?? writeStructuredLog)({
+      event: "operator_error",
+      component: "slack",
+      message: "Slack file upload failed",
+      error_type: type,
+    });
+    return {
+      uploaded: false,
+      channel,
+      ...(threadTs ? { threadTs } : {}),
+      filename,
+      bytes: file.data.byteLength,
       error: type,
     };
   }

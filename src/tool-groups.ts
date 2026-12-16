@@ -16,6 +16,7 @@ import { ESCALATE_TO_OPERATOR_TOOL } from "./escalation.ts";
 import { GITHUB_PR_TOOL } from "./github-pr-tool.ts";
 import { MEMORY_READ_TOOL_NAMES, MEMORY_WRITE_TOOL_NAMES } from "./memory-tools.ts";
 import { SCHEDULE_TOOL } from "./schedule-tool.ts";
+import { SLACK_UPLOAD_TOOL } from "./slack-upload-tool.ts";
 import { THREAD_FILE_TOOL, THREAD_HISTORY_TOOL } from "./thread-history-tool.ts";
 import { VISUAL_TOOL } from "./visuals.ts";
 import { WEB_FETCH_TOOL } from "./web-fetch.ts";
@@ -85,8 +86,8 @@ const STATIC_GROUPS: ReadonlyArray<ToolGroupSpec> = [
   {
     id: "visuals",
     summary:
-      "Render and upload typed PNG charts (bar, line, timeline, stats) to the active Slack thread or DM",
-    tools: [VISUAL_TOOL],
+      "Render and upload typed PNG charts (bar, line, timeline, stats), workspace images, SVG diagrams, and generated text files (Markdown, CSV, JSON, plain text) to the active Slack thread or DM",
+    tools: [VISUAL_TOOL, SLACK_UPLOAD_TOOL],
   },
   {
     id: "escalation",

@@ -9,6 +9,8 @@ import {
   type CancellableAgentBackend,
   type DirectMessage,
   type DirectMessageReceipt,
+  type OutboundFileUpload,
+  type OutboundFileUploadReceipt,
   type ThreadHistoryOptions,
   type ThreadHistoryPage,
   type VisualUpload,
@@ -91,6 +93,13 @@ export interface SlackRequestPipelineDeps {
     allowedUserMentions: ReadonlySet<string>,
     signal?: AbortSignal,
   ) => Promise<VisualUploadReceipt>;
+  uploadFile?: (
+    channel: string,
+    threadTs: string | undefined,
+    file: OutboundFileUpload,
+    allowedUserMentions: ReadonlySet<string>,
+    signal?: AbortSignal,
+  ) => Promise<OutboundFileUploadReceipt>;
   escalateToOperator?: (
     input: OperatorEscalationInput,
     requesterId: string,

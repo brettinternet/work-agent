@@ -56,6 +56,7 @@ import { MemoryStore } from "./memory-store.ts";
 import { createMemoryExtension, MEMORY_TOOL_NAMES } from "./memory-tools.ts";
 import { buildAgentModels, type ModelSelection, resolveModelSelection } from "./models.ts";
 import { SCHEDULE_TOOL, slackScheduleTool } from "./schedule-tool.ts";
+import { SLACK_UPLOAD_TOOL, slackUploadTool } from "./slack-upload-tool.ts";
 import { migrateAppDatabase } from "./storage/app-db.ts";
 import { type OwnedStore, openStore } from "./storage/store.ts";
 import {
@@ -93,6 +94,7 @@ const LOCAL_TOOLS = new Set([
   THREAD_FILE_TOOL,
   DIRECT_MESSAGE_TOOL,
   VISUAL_TOOL,
+  SLACK_UPLOAD_TOOL,
   ESCALATE_TO_OPERATOR_TOOL,
   SCHEDULE_TOOL,
   AUTOMATION_TOOL,
@@ -405,6 +407,7 @@ export class DurableAgentBackend implements AgentBackend {
       THREAD_FILE_TOOL,
       DIRECT_MESSAGE_TOOL,
       VISUAL_TOOL,
+      SLACK_UPLOAD_TOOL,
       ...(schedulesEnabled ? [SCHEDULE_TOOL] : []),
       ...(escalationEnabled ? [ESCALATE_TO_OPERATOR_TOOL] : []),
       ...(channelAdminEnabled ? [CHANNEL_ADMIN_TOOL] : []),
@@ -465,6 +468,13 @@ export class DurableAgentBackend implements AgentBackend {
       return send(visual, signal);
     });
 
+    const uploadExtension = slackUploadTool(workspace, (file, signal, conversationId) => {
+      const turn = requireActiveTurn(conversationId);
+      const upload = turn.context?.uploadFile;
+      if (!upload) throw new Error("Slack file uploads are unavailable for this request");
+      return upload(file, signal);
+    });
+
     const observerExtension = defineExtension({
       name: "slack-run-observer",
       hooks: [
@@ -513,6 +523,7 @@ export class DurableAgentBackend implements AgentBackend {
     registry.install(threadFileExtension);
     registry.install(directMessageExtension);
     registry.install(visualExtension);
+    registry.install(uploadExtension);
     if (schedulesEnabled) {
       registry.install(
         slackScheduleTool((conversationId) => {
