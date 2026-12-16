@@ -5,7 +5,7 @@ status: in-progress
 priority: medium
 labels: [multimedia, slack, web]
 created: 2026-12-16T18:27:29Z
-updated: 2026-12-16T18:32:50Z
+updated: 2026-12-16T18:42:40Z
 ---
 
 Currently src/pdf.ts uses unpdf text-layer extraction only and fails with an empty-text error on scanned documents, Figma/Canva exports, or image-only PDFs.
@@ -25,7 +25,11 @@ Affected files: src/pdf.ts, src/slack-files.ts, src/web-fetch.ts, src/thread-his
 
 ## Acceptance criteria
 
-- [ ] src/pdf.ts falls back to bounded PNG page rasterization (strict page count, pixel/byte, and timeout caps) when a valid PDF has no extractable text layer.
-- [ ] Slack file ingestion, slack_thread_file, and web_fetch return rasterized PDF pages as untrusted-framed image content fitted by the durable image pipeline, noting omitted pages when truncated.
-- [ ] Encrypted, corrupt, and oversized PDFs still fail cleanly with actionable warnings, and text-bearing PDFs continue taking the text-extraction fast path.
-- [ ] Unit and integration tests cover scanned/image-only PDF rasterization, page caps, timeout/abort handling, and regression cases, and task ci passes.
+- [x] src/pdf.ts falls back to bounded PNG page rasterization (strict page count, pixel/byte, and timeout caps) when a valid PDF has no extractable text layer.
+      Evidence: src/pdf.ts extractPdfContent falls back to bounded PNG rasterization via unpdf renderPageAsImage + @napi-rs/canvas with page (4), dimension (1600px), pixel (2.56M / 16M canvas), byte (4 MiB), and timeout/AbortSignal caps; verified by test/pdf.test.ts
+- [x] Slack file ingestion, slack_thread_file, and web_fetch return rasterized PDF pages as untrusted-framed image content fitted by the durable image pipeline, noting omitted pages when truncated.
+      Evidence: Slack ingestion (src/slack-files.ts, src/agent-prompt.ts, src/durable-backend.ts), slack_thread_file (src/thread-history-tool.ts), and web_fetch (src/web-fetch.ts) emit untrusted-framed image content with omitted-page notes fitted by fitDurableInput/createFitImagesExtension; verified by test/slack-files.test.ts, test/web-fetch.test.ts, and test/durable-backend.test.ts
+- [x] Encrypted, corrupt, and oversized PDFs still fail cleanly with actionable warnings, and text-bearing PDFs continue taking the text-extraction fast path.
+      Evidence: Encrypted, corrupt, and oversized PDFs fail cleanly with PdfExtractionError warnings and text-bearing PDFs take the text fast path without calling renderPage; verified by test/pdf.test.ts, test/slack-files.test.ts, and test/web-fetch.test.ts
+- [x] Unit and integration tests cover scanned/image-only PDF rasterization, page caps, timeout/abort handling, and regression cases, and task ci passes.
+      Evidence: Added unit and integration tests in test/pdf.test.ts, test/slack-files.test.ts, test/web-fetch.test.ts, and test/durable-backend.test.ts; task ci passed (580/580 tests across 43 files, typecheck, biome, prettier, shellcheck, betterleaks)
