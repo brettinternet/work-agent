@@ -6,7 +6,7 @@ priority: medium
 labels: [security, architecture]
 blocked_by: [SDB-88]
 created: 2026-12-13T17:36:25Z
-updated: 2026-12-16T18:16:27Z
+updated: 2026-12-16T18:16:33Z
 ---
 
 work-agent currently stays safe by keeping most capabilities read-only or operator-only (memory_write, slack_channel_admin, ops). Today, slack_send_direct_message is the only coworker-accessible side-effecting tool (guarded by recipient/mention validation in src/slack-dm.ts and prompt instructions), and any future external write actions (posting GitHub PR review comments, creating/updating Linear issues, or read-write file edits) will need host-enforced protection against indirect prompt injection from Slack threads, PR diffs, or tickets.
@@ -31,7 +31,7 @@ Affected files: src/policy-gate.ts, src/slack-approvals.ts, src/storage/app-db.t
 
 ## Acceptance criteria
 
-- [ ] PolicyGate enforces Tier 1/2/3 decisions in host code via pi-durable beforeTool hooks before any tool executes.
+- [ ] PolicyGate enforces Tier 1/2/3 decisions in host code via pi-durable ToolTask beforeTool hooks (using GateSleep + signal wake for Tier-2 calls) before any tool executes, without prematurely tripping normal turn timeouts or blocking unrelated conversations.
 - [ ] Approvals bind atomically to SHA-256(toolName + canonicalJson(args)), reject argument tampering, expire after TTL, and cannot be replayed after consumption.
 - [ ] Slack approval handlers (with slack-app-manifest.yaml interactivity enabled if using Block Kit buttons) reject any user ID not in SLACK_OPERATOR_USER_IDS fail-closed.
 - [ ] Security tests cover tampering, replay, expiry, and unauthorized-user approval attempts under task ci.
