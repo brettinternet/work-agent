@@ -59,6 +59,7 @@ import {
 } from "./slack-inspection.ts";
 import { SlackRequestPipeline } from "./slack-request.ts";
 import {
+  eventAttachmentContext,
   eventFiles,
   SlackAuthenticationError,
   type SlackClient,
@@ -440,8 +441,9 @@ export class SlackAgent {
       }
       const prompt = stripBotMention(event.text, this.botUserId);
       const files = eventFiles(event);
+      const attachmentContext = eventAttachmentContext(event);
       if (
-        (!prompt && files.length === 0) ||
+        (!prompt && files.length === 0 && !attachmentContext) ||
         !this.acceptEvent(body.event_id, event.channel, event.ts, event.client_msg_id)
       )
         return;
@@ -458,6 +460,7 @@ export class SlackAgent {
         requesterId: event.user,
         prompt,
         files,
+        ...(attachmentContext ? { attachmentContext } : {}),
         directMessage: false,
         ...(dedicatedChannel ? { dedicatedChannel } : {}),
         ...(event.client_msg_id ? { clientMessageId: event.client_msg_id } : {}),
@@ -501,6 +504,7 @@ export class SlackAgent {
       }
       const rawText = "text" in event ? (event.text ?? "") : "";
       const files = eventFiles(event);
+      const attachmentContext = eventAttachmentContext(event);
       const id = conversationId(event.channel, threadTs);
       const pendingAnswer = !directMessage && this.threadReplies.expects(id, event.user);
       const intent = directMessage
@@ -513,7 +517,7 @@ export class SlackAgent {
               !existingThreadTs ||
                 !this.threadReplies.hasOwner(id) ||
                 this.threadReplies.isOwner(id, event.user),
-              files.length > 0,
+              files.length > 0 || Boolean(attachmentContext),
             )
           : channelThreadIntent(
               rawText,
@@ -522,7 +526,7 @@ export class SlackAgent {
               this.threadReplies.isOwner(id, event.user),
             );
       if (
-        (!intent.prompt && files.length === 0) ||
+        (!intent.prompt && files.length === 0 && !attachmentContext) ||
         !intent.respond ||
         !this.acceptEvent(body.event_id, event.channel, event.ts, clientMessageId)
       )
@@ -547,6 +551,7 @@ export class SlackAgent {
         requesterId: event.user,
         prompt: intent.prompt,
         files,
+        ...(attachmentContext ? { attachmentContext } : {}),
         directMessage,
         ...(dedicatedChannel ? { dedicatedChannel } : {}),
         ...(pendingAnswer ? { pendingAnswer } : {}),

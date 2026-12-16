@@ -159,7 +159,10 @@ export class SlackRequestPipeline {
   ): Promise<InboundSlackMessage | undefined> {
     const gate = this.deps.abuse;
     if (!gate) return message;
-    const command = message.files.length === 0 ? parseSlackCommand(message.prompt) : undefined;
+    const command =
+      message.files.length === 0 && !message.attachmentContext
+        ? parseSlackCommand(message.prompt)
+        : undefined;
     const decision = gate.check({
       requesterId: message.requesterId,
       conversationId: conversationId(message.channel, message.threadTs),
@@ -210,7 +213,10 @@ export class SlackRequestPipeline {
   }
 
   private async respond(client: SlackClient, message: InboundSlackMessage): Promise<void> {
-    const command = message.files.length === 0 ? parseSlackCommand(message.prompt) : undefined;
+    const command =
+      message.files.length === 0 && !message.attachmentContext
+        ? parseSlackCommand(message.prompt)
+        : undefined;
     if (command?.kind === "help" || command?.kind === "unknown") {
       await this.deps.ops.chatOperation(() =>
         client.chat.postMessage({
@@ -345,11 +351,13 @@ export class SlackRequestPipeline {
         }),
       );
     }
-    if (!message.prompt && attachments.length === 0) {
+    if (!message.prompt && !message.attachmentContext && attachments.length === 0) {
       return { outcome: "success", delivery: { outcome: "success", publishedMessages: 0 } };
     }
     const agentCommand =
-      attachments.length === 0 && command?.kind === "agent" ? command.command : undefined;
+      attachments.length === 0 && !message.attachmentContext && command?.kind === "agent"
+        ? command.command
+        : undefined;
     return this.invokeAgent(message, attachments, agentCommand, admission, status.observer);
   }
 
@@ -393,7 +401,9 @@ export class SlackRequestPipeline {
     const request = {
       conversationId: id,
       requesterId: message.requesterId,
-      prompt: [message.prompt.trim(), replyGuidance].filter(Boolean).join("\n\n"),
+      prompt: [message.prompt.trim(), message.attachmentContext, replyGuidance]
+        .filter(Boolean)
+        .join("\n\n"),
       ...(attachments.length > 0 ? { attachments } : {}),
       ...(message.budget ? { budget: message.budget } : {}),
       context: buildSlackRequestContext(this.deps, message),

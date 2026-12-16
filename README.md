@@ -275,21 +275,22 @@ Only listed tools are registered, and calls are checked again at runtime. URLs m
 
 ## Limits
 
-| Limit                      | Default              |
-| -------------------------- | -------------------- |
-| Concurrent conversations   | 3 (read-write: 1)    |
-| Queued per conversation    | 2                    |
-| Global queue               | 20                   |
-| Active/queued per user     | 3                    |
-| Rate limit                 | 3 burst, 1/min       |
-| Agent timeout / queue wait | 5 min / 10 min       |
-| Standard turn wall time    | 3 min                |
-| Files per message          | 4                    |
-| Text / image / total size  | 1 / 5 / 10 MiB       |
-| Text types                 | txt, md, JSON, XML   |
-| Image types                | PNG, JPEG, GIF, WebP |
+| Limit                           | Default                                                      |
+| ------------------------------- | ------------------------------------------------------------ |
+| Concurrent conversations        | 3 (read-write: 1)                                            |
+| Queued per conversation         | 2                                                            |
+| Global queue                    | 20                                                           |
+| Active/queued per user          | 3                                                            |
+| Rate limit                      | 3 burst, 1/min                                               |
+| Agent timeout / queue wait      | 5 min / 10 min                                               |
+| Standard turn wall time         | 3 min                                                        |
+| Files per message               | 4                                                            |
+| Text / PDF & image / total size | 1 / 5 / 10 MiB                                               |
+| Text types                      | `text/*` (txt, md, csv, yaml, code, logs), JSON, XML, YAML   |
+| Document types                  | PDF (bounded text extraction, up to 50 pages / 32,000 chars) |
+| Image types                     | PNG, JPEG, GIF, WebP                                         |
 
-Attachments are kept in memory and never written to disk.
+Attachments are kept in memory and never written to disk. Forwarded Slack messages and link unfurl previews are extracted as bounded untrusted context, and files attached to forwarded messages share the 4-file limit.
 
 ## Abuse controls and budgets
 
@@ -327,7 +328,7 @@ All outbound payloads are secret-redacted and rate-limited per category. When at
 
 - **Operator-only `slack_channel_admin` (`channel_admin` lazy tool group)**: available only when `SLACK_DEDICATED_CHANNEL_IDS` is non-empty and restricted strictly to `SLACK_OPERATOR_USER_IDS` and local operators, with a per-request cap of 5 mutations. Supports `members`, `invite`, `kick`, `set_topic`, and `set_purpose` (intentionally omitting `create`) and enforces hard `SLACK_DEDICATED_CHANNEL_IDS` scoping in host code. Prefer private channels (the default for `work-agent channel create`) because removed users can immediately rejoin public channels. Note that Slack does not grant bot users (`xoxb-`) the Channel Manager role even in channels the bot created: `invite` succeeds whenever the bot is a member, while `kick` returns an actionable `restricted_action` error if workspace Channel Management settings limit member removal to Workspace Admins and Channel Managers.
 - **Operator-only `agent_logs` (`ops` lazy tool group)**: reads bounded trailing slices (max 32 KiB) of service log files using `O_NOFOLLOW` and canonical path confinement inside `WORK_AGENT_LOG_DIR` (default `~/Library/Logs/work-agent`, must be an absolute path outside `WORK_AGENT_CWD`). Redacts common token patterns before returning output and is restricted strictly to `SLACK_OPERATOR_USER_IDS` and local CLI/MCP requests.
-- **Opt-in `web_fetch` (`web` lazy tool group)**: disabled by default (`WORK_AGENT_WEB_FETCH_ENABLED=false`), optionally scoped with `WORK_AGENT_WEB_FETCH_ALLOWED_DOMAINS` (exact hostnames or `*.example.com` subdomains). Resolves DNS before connecting and blocks loopback, RFC1918, link-local/cloud-metadata (`169.254.0.0/16`), CGNAT/Tailscale (`100.64.0.0/10`), multicast, and IPv6 private/ULA addresses across the initial request and up to 3 redirect hops. Supports text/HTML/JSON (256 KiB cap, HTML boilerplate stripping, `<untrusted_web_content>` demarcation tags) and images (`image/png`, `image/jpeg`, `image/gif`, `image/webp` with a 5 MiB download cap, magic-byte validation, and an untrusted-content notice), with a 20s timeout; other content types are rejected.
+- **Opt-in `web_fetch` (`web` lazy tool group)**: disabled by default (`WORK_AGENT_WEB_FETCH_ENABLED=false`), optionally scoped with `WORK_AGENT_WEB_FETCH_ALLOWED_DOMAINS` (exact hostnames or `*.example.com` subdomains). Resolves DNS before connecting and blocks loopback, RFC1918, link-local/cloud-metadata (`169.254.0.0/16`), CGNAT/Tailscale (`100.64.0.0/10`), multicast, and IPv6 private/ULA addresses across the initial request and up to 3 redirect hops. Supports text/HTML/JSON (256 KiB cap, HTML boilerplate stripping, `<untrusted_web_content>` demarcation tags), PDFs (`application/pdf` with a 5 MiB download cap, bounded page/character text extraction, and `<untrusted_web_content>` framing), and images (`image/png`, `image/jpeg`, `image/gif`, `image/webp` with a 5 MiB download cap, magic-byte validation, and an untrusted-content notice), with a 20s timeout; other content types are rejected.
 
 ## Health
 

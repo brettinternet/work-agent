@@ -58,6 +58,30 @@ export interface SlackFileReference {
   id?: string;
 }
 
+export interface SlackEventAttachment {
+  is_msg_unfurl?: boolean;
+  is_share?: boolean;
+  author_name?: string;
+  author_subname?: string;
+  channel_name?: string;
+  service_name?: string;
+  title?: string;
+  title_link?: string;
+  from_url?: string;
+  pretext?: string;
+  text?: string;
+  fallback?: string;
+  footer?: string;
+  files?: readonly SlackFileReference[];
+}
+
+export const SLACK_ATTACHMENT_LIMITS = {
+  maxAttachments: 5,
+  maxFieldChars: 2_000,
+  maxTotalChars: 6_000,
+  maxUrlChars: 512,
+} as const;
+
 export interface SlackHistoryMessage {
   ts?: string;
   thread_ts?: string;
@@ -72,6 +96,7 @@ export interface SlackHistoryMessage {
   files?: Array<
     SlackFileReference & { name?: string; title?: string; mimetype?: string; size?: number }
   >;
+  attachments?: readonly SlackEventAttachment[];
 }
 
 export interface SlackConversation {
@@ -87,6 +112,8 @@ export interface InboundSlackMessage {
   requesterId: string;
   prompt: string;
   files: readonly SlackFileReference[];
+  /** Bounded untrusted context extracted from forwarded Slack messages and link unfurls. */
+  attachmentContext?: string;
   /** From Slack's channel type; unknown conversations are treated as shared. */
   directMessage: boolean;
   /** True when the message arrived in a configured dedicated bot channel. */
@@ -114,11 +141,150 @@ export interface ExecutionResult {
   budgetExceeded?: boolean;
 }
 
-export function eventFiles(event: object): SlackFileReference[] {
-  if (!("files" in event) || !Array.isArray(event.files)) return [];
-  return event.files.filter(
-    (file): file is SlackFileReference => typeof file === "object" && file !== null,
+function rawEventAttachments(event: object): SlackEventAttachment[] {
+  if (!("attachments" in event) || !Array.isArray(event.attachments)) return [];
+  return event.attachments.filter(
+    (attachment): attachment is SlackEventAttachment =>
+      typeof attachment === "object" && attachment !== null,
   );
+}
+
+export function eventFiles(event: object): SlackFileReference[] {
+  const seenIds = new Set<string>();
+  const collected: SlackFileReference[] = [];
+  const addFiles = (candidates: unknown) => {
+    if (!Array.isArray(candidates)) return;
+    for (const file of candidates) {
+      if (typeof file !== "object" || file === null) continue;
+      const ref = file as SlackFileReference;
+      if (typeof ref.id === "string" && ref.id.length > 0) {
+        if (seenIds.has(ref.id)) continue;
+        seenIds.add(ref.id);
+      }
+      collected.push(ref);
+    }
+  };
+
+  if ("files" in event) {
+    addFiles(event.files);
+  }
+  for (const attachment of rawEventAttachments(event)) {
+    addFiles(attachment.files);
+  }
+  return collected;
+}
+
+function sanitizeAttachmentLine(value: unknown, maxChars: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const cleaned = value
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ASCII/C1 control characters from untrusted Slack attachment metadata
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return undefined;
+  return cleaned.length <= maxChars ? cleaned : `${cleaned.slice(0, maxChars - 1)}…`;
+}
+
+function sanitizeAttachmentBody(value: unknown, maxChars: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const cleaned = value
+    .replace(/\r\n?/g, "\n")
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ASCII/C1 control characters while preserving newlines and tabs
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (!cleaned) return undefined;
+  return cleaned.length <= maxChars ? cleaned : `${cleaned.slice(0, maxChars)}\n[truncated]`;
+}
+
+function sanitizeAttachmentUrl(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > SLACK_ATTACHMENT_LIMITS.maxUrlChars) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+function neutralizeAttachmentTag(value: string): string {
+  return value.replace(/<\/untrusted_slack_attachment/gi, "<\\/untrusted_slack_attachment");
+}
+
+/**
+ * Extracts bounded, clearly delimited untrusted context from forwarded/shared Slack messages
+ * (`is_share` / `is_msg_unfurl`) and link unfurl previews in `event.attachments`.
+ */
+export function eventAttachmentContext(event: object): string | undefined {
+  const attachments = rawEventAttachments(event);
+  if (attachments.length === 0) return undefined;
+
+  const blocks: string[] = [];
+  let usedChars = 0;
+
+  for (const attachment of attachments) {
+    if (blocks.length >= SLACK_ATTACHMENT_LIMITS.maxAttachments) break;
+
+    const isForwarded = Boolean(attachment.is_share || attachment.is_msg_unfurl);
+    const kind = isForwarded ? "forwarded_message" : "link_unfurl";
+    const author =
+      sanitizeAttachmentLine(attachment.author_name, 160) ??
+      sanitizeAttachmentLine(attachment.author_subname, 160);
+    const channel = sanitizeAttachmentLine(attachment.channel_name, 120);
+    const service = !isForwarded ? sanitizeAttachmentLine(attachment.service_name, 120) : undefined;
+    const title = sanitizeAttachmentLine(attachment.title, 300);
+    const url =
+      sanitizeAttachmentUrl(attachment.title_link) ?? sanitizeAttachmentUrl(attachment.from_url);
+    const pretext = sanitizeAttachmentBody(attachment.pretext, 500);
+    const text = sanitizeAttachmentBody(attachment.text, SLACK_ATTACHMENT_LIMITS.maxFieldChars);
+    const fallback = sanitizeAttachmentBody(
+      attachment.fallback,
+      SLACK_ATTACHMENT_LIMITS.maxFieldChars,
+    );
+    const body = text ?? (fallback && fallback !== title ? fallback : undefined);
+    const footer = sanitizeAttachmentLine(attachment.footer, 200);
+
+    if (!author && !title && !url && !pretext && !body) continue;
+
+    const lines: string[] = [];
+    if (author) lines.push(`Author: ${author}`);
+    if (channel) lines.push(`Channel: ${channel}`);
+    if (service) lines.push(`Service: ${service}`);
+    if (title) lines.push(`Title: ${title}`);
+    if (url) lines.push(`URL: ${url}`);
+    if (pretext) lines.push(`Pretext: ${pretext}`);
+    if (body) lines.push(`Text:\n${body}`);
+    if (footer && (!channel || !footer.includes(channel))) {
+      lines.push(`Footer: ${footer}`);
+    }
+
+    const openTag = `<untrusted_slack_attachment kind="${kind}">`;
+    const closeTag = "</untrusted_slack_attachment>";
+    const inner = neutralizeAttachmentTag(lines.join("\n"));
+    const separatorChars = blocks.length > 0 ? 2 : 0;
+    const overhead = separatorChars + openTag.length + closeTag.length + 2;
+    const remaining = SLACK_ATTACHMENT_LIMITS.maxTotalChars - usedChars - overhead;
+    if (remaining <= 0) break;
+
+    if (inner.length > remaining) {
+      const marker = "\n[truncated]";
+      const sliceLimit = Math.max(0, remaining - marker.length);
+      if (sliceLimit === 0) break;
+      const truncatedInner = `${inner.slice(0, sliceLimit).trimEnd()}${marker}`;
+      blocks.push(`${openTag}\n${truncatedInner}\n${closeTag}`);
+      usedChars = SLACK_ATTACHMENT_LIMITS.maxTotalChars;
+      break;
+    }
+
+    const block = `${openTag}\n${inner}\n${closeTag}`;
+    blocks.push(block);
+    usedChars += separatorChars + block.length;
+  }
+
+  return blocks.length > 0 ? blocks.join("\n\n") : undefined;
 }
 
 export function userFacingAgentError(error: unknown, requestId: string): string {
