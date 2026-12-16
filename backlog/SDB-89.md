@@ -6,21 +6,21 @@ priority: low
 labels: [security]
 related: [SDB-86]
 created: 2026-12-14T16:54:06Z
-updated: 2026-12-14T16:54:33Z
+updated: 2026-12-16T18:16:14Z
 ---
 
-`src/workspace-policy.ts` currently blocks sensitive workspace files by path only (`src/sensitive-paths.ts`). A secret pasted into a normal source file, fixture, or log inside the workspace can still flow through `read`/`grep` tool output to the model and Slack.
+src/workspace-policy.ts currently blocks sensitive workspace files by path only (src/sensitive-paths.ts) and filters grep/find/ls output by path via filterSensitiveToolOutput. A secret pasted into an ordinary source file, fixture, or log inside the workspace can still flow through read, grep, or edit (unified diff) text output to the model and Slack.
 
 Scope:
 
-- Reuse the shared token-redaction helper (`src/secret-redaction.ts`) introduced alongside SDB-86 (covering Slack `xox*`, `Bearer`, `sk-*`, `sk-ant-*`, GitHub `ghp_`/`gho_`/`github_pat_*`, and private-key headers).
-- Apply content-based redaction inside `workspacePolicy`'s `afterTool` hook in `src/workspace-policy.ts` so matched secrets are replaced before tool output reaches the model.
-- Keep false positives low on ordinary code, hashes, and test fixtures; preserve existing path-based blocking unchanged.
+- Split src/secret-redaction.ts (shipped in SDB-86) into high-confidence structured secret patterns (PEM private-key blocks, Slack xox*/xapp-_, GitHub gh[pousr]*/github_pat*_, OpenAI/Anthropic sk-_/sk-ant-_, Linear lin_api__, AWS AKIA_, HTTP(S) URL userinfo credentials, and Bearer tokens) versus full log/payload redaction (redactSecrets, unchanged for src/agent-logs.ts and src/escalation.ts, which also redacts generic key=value / password / token assignments that would otherwise corrupt ordinary source code such as token: Type.String() or password: config.dbPassword).
+- Apply structured secret redaction inside workspacePolicy afterTool in src/workspace-policy.ts to text output blocks from read, grep, and edit, while leaving image blocks, find/ls path filtering, and existing path-based sensitive-file blocking unchanged.
+- Verify low false positives on ordinary TypeScript/JSON code, git SHAs/hashes, and test fixtures.
 
-Affected files: `src/secret-redaction.ts`, `src/workspace-policy.ts`, `test/workspace-policy.test.ts`.
+Affected files: src/secret-redaction.ts, src/workspace-policy.ts, test/workspace-policy.test.ts.
 
 ## Acceptance criteria
 
-- [ ] workspacePolicy afterTool redacts common token patterns and private-key blocks from text tool output before returning to the model.
-- [ ] Existing path-based sensitive-file blocking remains enforced and ordinary non-secret code/hashes are not corrupted.
+- [ ] workspacePolicy afterTool redacts high-confidence structured token patterns and private-key blocks from text output of read, grep, and edit before returning to the model, leaving image blocks untouched.
+- [ ] Existing path-based sensitive-file blocking and full log/escalation redaction (agent_logs, escalation) remain unchanged, and ordinary source code (including token:/password: fields and git SHAs) is not corrupted.
 - [ ] Unit and security tests pass under task ci.
