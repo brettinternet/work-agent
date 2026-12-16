@@ -6,7 +6,7 @@ priority: medium
 labels: [multimedia, slack, security]
 blocked_by: [SDB-94]
 created: 2026-12-16T17:46:56Z
-updated: 2026-12-16T17:59:16Z
+updated: 2026-12-16T18:07:34Z
 ---
 
 Currently, src/slack-inspection.ts only records attachment filenames (attachments: ["screenshot.png"]) in thread history, and there is no way for the agent to inspect an image or file uploaded in an earlier message of the same Slack thread (for example, when a user posts a screenshot and then @mentions the bot in a follow-up reply).
@@ -32,8 +32,13 @@ Affected files: src/agent.ts, src/slack-inspection.ts, src/slack-transport.ts, s
 
 ## Acceptance criteria
 
-- [ ] ConversationHistoryEntry and slack_thread_history expose structured attachment metadata (id, name, mediaType, size) for files on earlier messages in the current thread.
-- [ ] AgentConversationContext defines readThreadFile(fileId, signal) and Slack transport wires it using ingestSlackFiles() while keeping AgentBackend decoupled from Slack APIs.
-- [ ] readThreadFile enforces fail-closed conversation scoping by verifying fileId belongs to a message in the active Slack thread or DM before downloading, and caps downloads per request.
-- [ ] A core slack_thread_file tool returns text attachments wrapped as untrusted Slack content and image attachments as ImageContent blocks.
-- [ ] Unit and integration tests cover history attachment metadata, fail-closed cross-conversation file ID rejection, per-request limits, and image/text tool outputs, and task ci passes.
+- [x] ConversationHistoryEntry and slack_thread_history expose structured attachment metadata (id, name, mediaType, size) for files on earlier messages in the current thread.
+      Evidence: Added ConversationHistoryAttachment (id, name, mediaType, size) on ConversationHistoryEntry in src/agent.ts and populated it in src/slack-inspection.ts; verified in test/slack.test.ts and test/local-cli.test.ts (commit 3b55ae8).
+- [x] AgentConversationContext defines readThreadFile(fileId, signal) and Slack transport wires it using ingestSlackFiles() while keeping AgentBackend decoupled from Slack APIs.
+      Evidence: Added readThreadFile(fileId, signal) on AgentConversationContext in src/agent.ts and wired it through src/slack-transport.ts, src/slack-request.ts, src/slack-inspection.ts, and src/slack.ts using ingestSlackFiles() while keeping AgentBackend decoupled from Slack APIs (commit 3b55ae8).
+- [x] readThreadFile enforces fail-closed conversation scoping by verifying fileId belongs to a message in the active Slack thread or DM before downloading, and caps downloads per request.
+      Evidence: readSlackThreadFile in src/slack-inspection.ts validates fileId and verifies fail-closed against conversations.replies (threads) or conversations.history (DMs) before calling ingestSlackFiles(); buildSlackRequestContext caps calls with perRequestLimit(SLACK_FILE_LIMITS.maxFiles) (4/request) (commit 3b55ae8).
+- [x] A core slack_thread_file tool returns text attachments wrapped as untrusted Slack content and image attachments as ImageContent blocks.
+      Evidence: Added core LOCAL_TOOLS tool slack_thread_file in src/thread-history-tool.ts, registered in src/durable-backend.ts and src/tool-groups.ts, returning <untrusted_slack_file> text framing with closing-tag neutralization and ImageContent blocks auto-fitted by createFitImagesExtension (commit 3b55ae8).
+- [x] Unit and integration tests cover history attachment metadata, fail-closed cross-conversation file ID rejection, per-request limits, and image/text tool outputs, and task ci passes.
+      Evidence: Added unit and integration tests in test/slack.test.ts, test/slack-files.test.ts, test/durable-backend.test.ts, test/tool-groups.test.ts, and test/local-cli.test.ts; task ci passed (567 pass, 0 fail, 3661 assertions) (commit 3b55ae8).
