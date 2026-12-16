@@ -12,6 +12,8 @@ import {
 import { SlackCatchUpStore } from "./slack-catch-up-store.ts";
 import {
   errorType,
+  eventAttachmentContext,
+  eventFiles,
   type InboundSlackMessage,
   type SlackClient,
   type SlackConversation,
@@ -386,7 +388,8 @@ export class SlackCatchUp {
     const { botUserId } = this.deps.getBotIdentity();
     const dedicatedChannel = !target.directMessage && this.isDedicatedChannel(target.channel);
     const rawText = message.text ?? "";
-    const files = message.files ?? [];
+    const files = eventFiles(message);
+    const attachmentContext = eventAttachmentContext(message);
     let prompt = rawText;
     let threadTs = target.threadTs;
     let pendingAnswer = false;
@@ -401,7 +404,7 @@ export class SlackCatchUp {
             pendingAnswer,
             !this.deps.threadReplies.hasOwner(id) ||
               this.deps.threadReplies.isOwner(id, message.user),
-            files.length > 0,
+            files.length > 0 || Boolean(attachmentContext),
           )
         : channelThreadIntent(
             rawText,
@@ -425,7 +428,7 @@ export class SlackCatchUp {
         !existingThreadTs ||
           !this.deps.threadReplies.hasOwner(id) ||
           this.deps.threadReplies.isOwner(id, message.user),
-        files.length > 0,
+        files.length > 0 || Boolean(attachmentContext),
       );
       if (!intent.respond) return undefined;
       prompt = intent.prompt;
@@ -435,7 +438,7 @@ export class SlackCatchUp {
       prompt = stripBotMention(rawText, botUserId);
       threadTs = message.thread_ts ?? message.ts;
     }
-    if (!prompt && files.length === 0) return undefined;
+    if (!prompt && !attachmentContext && files.length === 0) return undefined;
     return {
       requestId: `catch-up:${target.channel}:${message.ts}`,
       channel: target.channel,
@@ -444,6 +447,7 @@ export class SlackCatchUp {
       requesterId: message.user,
       prompt,
       files,
+      ...(attachmentContext ? { attachmentContext } : {}),
       directMessage: target.directMessage,
       ...(dedicatedChannel ? { dedicatedChannel } : {}),
       ...(pendingAnswer ? { pendingAnswer } : {}),

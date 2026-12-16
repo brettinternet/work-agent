@@ -1,6 +1,7 @@
 import type { App } from "@slack/bolt";
 import type { AgentAttachment } from "./agent.ts";
 import { IMAGE_MEDIA_TYPES, isImageMediaType, validateImageSignature } from "./image-signature.ts";
+import { extractPdfText, PDF_LIMITS, PDF_MEDIA_TYPE } from "./pdf.ts";
 
 export { IMAGE_MEDIA_TYPES, validateImageSignature };
 
@@ -8,18 +9,40 @@ export const SLACK_FILE_LIMITS = {
   maxFiles: 4,
   maxTextBytes: 1 * 1024 * 1024,
   maxImageBytes: 5 * 1024 * 1024,
+  maxPdfBytes: PDF_LIMITS.maxBytes,
+  maxPdfPages: PDF_LIMITS.maxPages,
+  maxPdfChars: PDF_LIMITS.maxChars,
+  pdfTimeoutMs: PDF_LIMITS.timeoutMs,
   maxTotalBytes: 10 * 1024 * 1024,
   maxFilenameLength: 255,
   maxUrlLength: 2_048,
   downloadTimeoutMs: 30_000,
 } as const;
 
-const TEXT_MEDIA_TYPES = new Set([
-  "text/plain",
-  "text/markdown",
+const SAFE_TEXT_MEDIA_TYPE_PATTERN = /^text\/[a-z0-9][a-z0-9.+-]{0,63}$/;
+const SAFE_STRUCTURED_APPLICATION_PATTERN =
+  /^application\/[a-z0-9][a-z0-9.+-]{0,63}\+(?:json|xml)$/;
+
+const TEXT_APPLICATION_MEDIA_TYPES = new Set([
   "application/json",
   "application/xml",
+  "application/yaml",
+  "application/x-yaml",
+  "application/javascript",
+  "application/typescript",
+  "application/toml",
+  "application/x-sh",
+  "application/sql",
+  "application/x-ndjson",
 ]);
+
+export function isTextMediaType(mediaType: string): boolean {
+  return (
+    SAFE_TEXT_MEDIA_TYPE_PATTERN.test(mediaType) ||
+    TEXT_APPLICATION_MEDIA_TYPES.has(mediaType) ||
+    SAFE_STRUCTURED_APPLICATION_PATTERN.test(mediaType)
+  );
+}
 
 interface SlackFileReference {
   id?: string;
@@ -95,6 +118,15 @@ export async function ingestSlackFiles(
           mediaType,
           data: Buffer.from(downloaded).toString("base64"),
         });
+      } else if (mediaType === PDF_MEDIA_TYPE) {
+        const pdf = await extractPdfText(downloaded, {
+          maxBytes: SLACK_FILE_LIMITS.maxPdfBytes,
+          maxPages: SLACK_FILE_LIMITS.maxPdfPages,
+          maxChars: SLACK_FILE_LIMITS.maxPdfChars,
+          timeoutMs: SLACK_FILE_LIMITS.pdfTimeoutMs,
+          signal,
+        });
+        attachments.push({ kind: "text", name, mediaType, text: pdf.text });
       } else {
         const text = new TextDecoder("utf-8", { fatal: true }).decode(downloaded);
         if (text.includes("\0")) throw new Error("text file contains a NUL byte");
@@ -127,16 +159,19 @@ function validateFilename(value: string | undefined): string {
 
 function normalizeMediaType(value: string | undefined): string {
   const mediaType = value?.split(";", 1)[0]?.trim().toLowerCase();
-  if (!mediaType || (!TEXT_MEDIA_TYPES.has(mediaType) && !isImageMediaType(mediaType))) {
+  if (
+    !mediaType ||
+    (!isTextMediaType(mediaType) && !isImageMediaType(mediaType) && mediaType !== PDF_MEDIA_TYPE)
+  ) {
     throw new Error(`unsupported MIME type ${value ?? "unknown"}`);
   }
   return mediaType;
 }
 
 function byteLimitFor(mediaType: string): number {
-  return isImageMediaType(mediaType)
-    ? SLACK_FILE_LIMITS.maxImageBytes
-    : SLACK_FILE_LIMITS.maxTextBytes;
+  if (isImageMediaType(mediaType)) return SLACK_FILE_LIMITS.maxImageBytes;
+  if (mediaType === PDF_MEDIA_TYPE) return SLACK_FILE_LIMITS.maxPdfBytes;
+  return SLACK_FILE_LIMITS.maxTextBytes;
 }
 
 function validateDownloadUrl(value: string | undefined): URL {
