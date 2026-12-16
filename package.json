@@ -27,6 +27,7 @@
     "@resvg/resvg-js": "^2.6.2",
     "@slack/bolt": "^5.2.0",
     "@slack/web-api": "^8.8.0",
+    "libheif-js": "^1.23.7",
     "typebox": "^1.4.9",
     "undici-real": "npm:undici@^8.14.1",
     "unpdf": "^3.1.0",

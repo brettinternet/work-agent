@@ -1,9 +1,111 @@
 import { describe, expect, mock, test } from "bun:test";
+import { deflateRawSync } from "node:zlib";
 import type { App } from "@slack/bolt";
 import { prepareTextPrompt } from "../src/agent-prompt.ts";
-import { IMAGE_MEDIA_TYPES, validateImageSignature } from "../src/image-signature.ts";
-import { ingestSlackFiles, SLACK_FILE_LIMITS } from "../src/slack-files.ts";
+import {
+  IMAGE_MEDIA_TYPES,
+  validateHeifSignature,
+  validateImageSignature,
+} from "../src/image-signature.ts";
+import { extractOfficeText, OFFICE_MEDIA_TYPES } from "../src/office-files.ts";
+import {
+  ingestSlackFiles,
+  isTextMediaType,
+  rasterizeSvgToPng,
+  SLACK_FILE_LIMITS,
+  sanitizeSvg,
+} from "../src/slack-files.ts";
 import { buildTestPdf } from "./pdf-fixtures.ts";
+
+// Real 4x4 HEIC image (505 bytes) for end-to-end libheif-js decoding tests.
+const TINY_HEIC_BYTES = new Uint8Array(
+  Buffer.from(
+    "AAAAJGZ0eXBoZWljAAAAAG1pZjFNaVBybWlhZk1pSEJoZWljAAABhm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAADnBpdG0AAAAAAAEAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAOZpcHJwAAAAxWlwY28AAAATY29scm5jbHgAAgACAAaAAAAADGNsbGkAywBAAAAAFGlzcGUAAAAAAAAABAAAAAQAAAAJaXJvdAAAAAAQcGl4aQAAAAADCAgIAAAAcWh2Y0MBA3AAAACwAAAAAAAe8AD8/fj4AAALA6AAAQAXQAEMAf//A3AAAAMAsAAAAwAAAwAecCShAAEAI0IBAQNwAAADALAAAAMAAAMAHqAUIEHAnw/iHuRZVNwICBgCogABAAlEAcBhcshEU2QAAAAZaXBtYQAAAAAAAAABAAEGgQIDBYaEAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAAboAAAA/AAAAAW1kYXQAAAAAAAAATwAAADsoAa+i+kaBfP/92s//9uX7L9AKPVf/tCfI+buy/6ZQ90yyZ/og+cI53hzw5nPv9uVCL2FfgrcISbIrgA==",
+    "base64",
+  ),
+);
+
+interface TestZipEntry {
+  name: string;
+  content: string | Uint8Array;
+  compress?: boolean;
+  flags?: number;
+  externalAttrs?: number;
+  forgedUncompressedSize?: number;
+}
+
+function buildTestZip(entries: readonly TestZipEntry[]): Uint8Array<ArrayBuffer> {
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBytes = Buffer.from(entry.name, "utf8");
+    const raw =
+      typeof entry.content === "string" ? Buffer.from(entry.content, "utf8") : entry.content;
+    const compress = entry.compress ?? true;
+    const method = compress ? 8 : 0;
+    const payload = compress ? deflateRawSync(raw) : raw;
+    const flags = entry.flags ?? 0;
+    const externalAttrs = entry.externalAttrs ?? 0;
+    const uncompressedSize = entry.forgedUncompressedSize ?? raw.byteLength;
+
+    const localHeader = new Uint8Array(30 + nameBytes.byteLength);
+    const lv = new DataView(localHeader.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, flags, true);
+    lv.setUint16(8, method, true);
+    lv.setUint32(18, payload.byteLength, true);
+    lv.setUint32(22, uncompressedSize, true);
+    lv.setUint16(26, nameBytes.byteLength, true);
+    localHeader.set(nameBytes, 30);
+
+    const centralHeader = new Uint8Array(46 + nameBytes.byteLength);
+    const cv = new DataView(centralHeader.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 0x0314, true); // Unix
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, flags, true);
+    cv.setUint16(10, method, true);
+    cv.setUint32(20, payload.byteLength, true);
+    cv.setUint32(24, uncompressedSize, true);
+    cv.setUint16(28, nameBytes.byteLength, true);
+    cv.setUint32(38, externalAttrs, true);
+    cv.setUint32(42, offset, true);
+    centralHeader.set(nameBytes, 46);
+
+    localParts.push(localHeader, payload);
+    centralParts.push(centralHeader);
+    offset += localHeader.byteLength + payload.byteLength;
+  }
+
+  const cdSize = centralParts.reduce((sum, part) => sum + part.byteLength, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+
+  const all = [...localParts, ...centralParts, eocd];
+  const out = new Uint8Array(all.reduce((sum, part) => sum + part.byteLength, 0));
+  let pos = 0;
+  for (const part of all) {
+    out.set(part, pos);
+    pos += part.byteLength;
+  }
+  return out;
+}
+
+function readPngDimensions(png: Uint8Array): { width: number; height: number } {
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  return {
+    width: view.getUint32(16, false),
+    height: view.getUint32(20, false),
+  };
+}
 
 function slackClient(file: Record<string, unknown>): App["client"] {
   return {
@@ -215,7 +317,14 @@ describe("Slack file ingestion", () => {
     expect(nulResult.warnings[0]).toContain("NUL byte");
 
     // Malformed text/* subtypes and non-text types remain rejected.
-    for (const badMime of ["text/", "text/bad type", "image/svg+xml", "application/octet-stream"]) {
+    expect(isTextMediaType("image/svg+xml")).toBe(false);
+    for (const badMime of [
+      "text/",
+      "text/bad type",
+      "image/tiff",
+      "application/octet-stream",
+      "application/vnd.ms-word.document.macroEnabled.12",
+    ]) {
       const rejected = await ingestSlackFiles(
         slackClient(slackFile({ name: "file.dat", mimetype: badMime, size: 5 })),
         "xoxb-test",
@@ -466,5 +575,376 @@ describe("Slack file ingestion", () => {
     });
     expect(mixedResult.warnings).toHaveLength(1);
     expect(mixedResult.warnings[0]).toContain("2 of 4 pages (2 omitted)");
+  });
+
+  test("sanitizes and rasterizes SVG attachments to PNG with dimension and security caps", async () => {
+    const svgWithExternalResources = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="120" height="60" viewBox="0 0 120 60">
+  <defs>
+    <linearGradient id="g"><stop offset="0%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#1d4ed8"/></linearGradient>
+    <style>@import url("https://evil.example/font.css"); .bg { fill: url(#g); } .leak { fill: url(file:///etc/passwd); }</style>
+  </defs>
+  <script>alert("xss")</script>
+  <foreignObject width="10" height="10"><div>nope</div></foreignObject>
+  <image href="file:///etc/passwd" width="50" height="50"/>
+  <image xlink:href="https://evil.example/tracker.png" width="50" height="50"/>
+  <rect class="bg" width="120" height="60" rx="8"/>
+  <use href="https://evil.example/sprite.svg#icon"/>
+</svg>`;
+
+    const sanitized = sanitizeSvg(svgWithExternalResources);
+    expect(sanitized).not.toContain("<script");
+    expect(sanitized).not.toContain("<foreignObject");
+    expect(sanitized).not.toContain("<image");
+    expect(sanitized).not.toContain("@import");
+    expect(sanitized).not.toContain("file:///etc/passwd");
+    expect(sanitized).not.toContain("evil.example");
+    expect(sanitized).toContain("url(#g)");
+
+    const svgBytes = Buffer.from(svgWithExternalResources, "utf8");
+    const result = await ingestSlackFiles(
+      slackClient(
+        slackFile({ name: "arch.svg", mimetype: "image/svg+xml", size: svgBytes.byteLength }),
+      ),
+      "xoxb-test",
+      [{ id: "F_SVG" }],
+      mock(async () => new Response(svgBytes)) as unknown as typeof fetch,
+    );
+    expect(result.warnings).toEqual([]);
+    expect(result.attachments).toHaveLength(1);
+    const attachment = result.attachments[0]!;
+    expect(attachment.kind).toBe("image");
+    if (attachment.kind === "image") {
+      expect(attachment.mediaType).toBe("image/png");
+      const png = new Uint8Array(Buffer.from(attachment.data, "base64"));
+      expect(() => validateImageSignature(png, "image/png")).not.toThrow();
+      expect(readPngDimensions(png)).toEqual({ width: 120, height: 60 });
+    }
+
+    // Oversized SVG dimensions are scaled down within maxSvgDimension.
+    const hugeDimSvg = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="8000" height="4000"><rect width="8000" height="4000" fill="#0f0"/></svg>',
+      "utf8",
+    );
+    const scaledPng = await rasterizeSvgToPng(hugeDimSvg, { maxDimension: 512 });
+    expect(readPngDimensions(scaledPng)).toEqual({ width: 512, height: 256 });
+
+    // DOCTYPE / ENTITY declarations (XXE / billion laughs) are rejected.
+    const xxeSvg = Buffer.from(
+      '<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>&xxe;</text></svg>',
+      "utf8",
+    );
+    const xxeResult = await ingestSlackFiles(
+      slackClient(
+        slackFile({ name: "xxe.svg", mimetype: "image/svg+xml", size: xxeSvg.byteLength }),
+      ),
+      "xoxb-test",
+      [{ id: "F_XXE" }],
+      mock(async () => new Response(xxeSvg)) as unknown as typeof fetch,
+    );
+    expect(xxeResult.attachments).toEqual([]);
+    expect(xxeResult.warnings[0]).toMatch(/DOCTYPE|ENTITY/i);
+
+    // Malformed / non-SVG content fails cleanly.
+    const badSvg = Buffer.from("<html><body>not svg</body></html>", "utf8");
+    const badResult = await ingestSlackFiles(
+      slackClient(
+        slackFile({ name: "bad.svg", mimetype: "image/svg+xml", size: badSvg.byteLength }),
+      ),
+      "xoxb-test",
+      [{ id: "F_BAD_SVG" }],
+      mock(async () => new Response(badSvg)) as unknown as typeof fetch,
+    );
+    expect(badResult.attachments).toEqual([]);
+    expect(badResult.warnings[0]).toContain("does not match image/svg+xml");
+  });
+
+  test("validates HEIC/HEIF signatures and converts valid uploads to PNG", async () => {
+    expect(() => validateHeifSignature(TINY_HEIC_BYTES, "image/heic")).not.toThrow();
+    expect(() => validateHeifSignature(TINY_HEIC_BYTES, "image/heif")).not.toThrow();
+
+    // Non-HEIF ISO BMFF (MP4 isom brand) and PNG bytes are rejected.
+    const mp4Ftyp = Uint8Array.from([
+      0x00, 0x00, 0x00, 0x10, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x00,
+      0x00,
+    ]);
+    expect(() => validateHeifSignature(mp4Ftyp, "image/heic")).toThrow("does not match image/heic");
+    expect(() => validateHeifSignature(new Uint8Array(4), "image/heif")).toThrow(
+      "does not match image/heif",
+    );
+
+    for (const mimetype of ["image/heic", "image/heif"] as const) {
+      const result = await ingestSlackFiles(
+        slackClient(
+          slackFile({
+            name: mimetype === "image/heic" ? "photo.heic" : "photo.heif",
+            mimetype,
+            size: TINY_HEIC_BYTES.byteLength,
+          }),
+        ),
+        "xoxb-test",
+        [{ id: "F_HEIC" }],
+        mock(async () => new Response(TINY_HEIC_BYTES)) as unknown as typeof fetch,
+      );
+      expect(result.warnings).toEqual([]);
+      expect(result.attachments).toHaveLength(1);
+      const attachment = result.attachments[0]!;
+      expect(attachment.kind).toBe("image");
+      if (attachment.kind === "image") {
+        expect(attachment.mediaType).toBe("image/png");
+        const png = new Uint8Array(Buffer.from(attachment.data, "base64"));
+        expect(() => validateImageSignature(png, "image/png")).not.toThrow();
+        expect(readPngDimensions(png)).toEqual({ width: 4, height: 4 });
+      }
+    }
+
+    // Corrupt HEIC (valid ftyp box followed by garbage) fails cleanly with a warning.
+    const corruptHeic = Uint8Array.from([
+      0x00, 0x00, 0x00, 0x10, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 0x00, 0x00, 0x00,
+      0x00, 0xde, 0xad, 0xbe, 0xef,
+    ]);
+    const corruptResult = await ingestSlackFiles(
+      slackClient(
+        slackFile({ name: "broken.heic", mimetype: "image/heic", size: corruptHeic.byteLength }),
+      ),
+      "xoxb-test",
+      [{ id: "F_BAD_HEIC" }],
+      mock(async () => new Response(corruptHeic)) as unknown as typeof fetch,
+    );
+    expect(corruptResult.attachments).toEqual([]);
+    expect(corruptResult.warnings[0]).toMatch(/corrupt|decode|unreadable/i);
+  });
+
+  test("extracts bounded untrusted text from OOXML .docx, .xlsx, and .pptx attachments", async () => {
+    const docx = buildTestZip([
+      {
+        name: "word/document.xml",
+        content: `<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>Project Status &amp; Plan</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>Owner</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Milestone</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>Alice</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Launch</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+  </w:body>
+</w:document>`,
+      },
+    ]);
+
+    const docxResult = await ingestSlackFiles(
+      slackClient(
+        slackFile({
+          name: "plan.docx",
+          mimetype: OFFICE_MEDIA_TYPES.docx,
+          size: docx.byteLength,
+        }),
+      ),
+      "xoxb-test",
+      [{ id: "F_DOCX" }],
+      mock(async () => new Response(docx)) as unknown as typeof fetch,
+    );
+    expect(docxResult.warnings).toEqual([]);
+    expect(docxResult.attachments).toHaveLength(1);
+    if (docxResult.attachments[0]?.kind === "text") {
+      expect(docxResult.attachments[0].text).toContain("Project Status & Plan");
+      expect(docxResult.attachments[0].text).toContain("Owner | Milestone");
+      expect(docxResult.attachments[0].text).toContain("Alice | Launch");
+    }
+
+    const xlsx = buildTestZip([
+      {
+        name: "xl/workbook.xml",
+        content:
+          '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Q1 Revenue" r:id="rId1"/></sheets></workbook>',
+      },
+      {
+        name: "xl/_rels/workbook.xml.rels",
+        content:
+          '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+      },
+      {
+        name: "xl/sharedStrings.xml",
+        content: "<sst><si><t>Region</t></si><si><t>North</t></si></sst>",
+      },
+      {
+        name: "xl/worksheets/sheet1.xml",
+        content:
+          '<worksheet><sheetData><row><c r="A1" t="s"/><c t="s"><v>0</v></c><c t="inlineStr"><is><t>Total</t></is></c></row><row><c t="s"><v>1</v></c><c><v>4200</v></c><c t="b"><v>1</v></c></row></sheetData></worksheet>',
+      },
+    ]);
+
+    const xlsxResult = await ingestSlackFiles(
+      slackClient(
+        slackFile({
+          name: "metrics.xlsx",
+          mimetype: OFFICE_MEDIA_TYPES.xlsx,
+          size: xlsx.byteLength,
+        }),
+      ),
+      "xoxb-test",
+      [{ id: "F_XLSX" }],
+      mock(async () => new Response(xlsx)) as unknown as typeof fetch,
+    );
+    expect(xlsxResult.warnings).toEqual([]);
+    expect(xlsxResult.attachments).toHaveLength(1);
+    if (xlsxResult.attachments[0]?.kind === "text") {
+      expect(xlsxResult.attachments[0].text).toContain("## Sheet: Q1 Revenue");
+      expect(xlsxResult.attachments[0].text).toContain("Region | Total");
+      expect(xlsxResult.attachments[0].text).toContain("North | 4200 | TRUE");
+    }
+
+    const pptx = buildTestZip([
+      {
+        name: "ppt/slides/slide10.xml",
+        content: "<p:sld><a:p><a:r><a:t>Final Slide</a:t></a:r></a:p></p:sld>",
+      },
+      {
+        name: "ppt/slides/slide2.xml",
+        content: "<p:sld><a:p><a:r><a:t>Second Slide</a:t></a:r></a:p></p:sld>",
+      },
+      {
+        name: "ppt/slides/slide1.xml",
+        content: "<p:sld><a:p><a:r><a:t>Opening Slide</a:t></a:r></a:p></p:sld>",
+      },
+    ]);
+
+    const pptxResult = await ingestSlackFiles(
+      slackClient(
+        slackFile({
+          name: "deck.pptx",
+          mimetype: OFFICE_MEDIA_TYPES.pptx,
+          size: pptx.byteLength,
+        }),
+      ),
+      "xoxb-test",
+      [{ id: "F_PPTX" }],
+      mock(async () => new Response(pptx)) as unknown as typeof fetch,
+    );
+    expect(pptxResult.warnings).toEqual([]);
+    expect(pptxResult.attachments).toHaveLength(1);
+    if (pptxResult.attachments[0]?.kind === "text") {
+      const text = pptxResult.attachments[0].text;
+      expect(text.indexOf("Opening Slide")).toBeLessThan(text.indexOf("Second Slide"));
+      expect(text.indexOf("Second Slide")).toBeLessThan(text.indexOf("Final Slide"));
+    }
+  });
+
+  test("rejects encrypted, zip-bomb, symlink, path-traversal, XXE, malformed, and empty OOXML files", async () => {
+    // 1. OLE2-wrapped encrypted Office document.
+    const ole2Encrypted = Uint8Array.from([
+      0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0x00, 0x00, 0x00, 0x00,
+    ]);
+    const ole2Result = await ingestSlackFiles(
+      slackClient(
+        slackFile({
+          name: "secret.docx",
+          mimetype: OFFICE_MEDIA_TYPES.docx,
+          size: ole2Encrypted.byteLength,
+        }),
+      ),
+      "xoxb-test",
+      [{ id: "F_OLE2" }],
+      mock(async () => new Response(ole2Encrypted)) as unknown as typeof fetch,
+    );
+    expect(ole2Result.attachments).toEqual([]);
+    expect(ole2Result.warnings[0]).toMatch(/encrypted|password/i);
+
+    // 2. ZIP-flag encrypted entry.
+    const flagEncrypted = buildTestZip([
+      { name: "word/document.xml", content: "<w:document/>", flags: 0x01 },
+    ]);
+    expect(() => extractOfficeText(flagEncrypted, OFFICE_MEDIA_TYPES.docx)).toThrow(/encrypted/i);
+
+    // 3. Zip bomb: high decompression ratio (200 KiB of zeros -> ~210 bytes compressed).
+    const ratioBomb = buildTestZip([
+      { name: "word/document.xml", content: new Uint8Array(200 * 1024) },
+    ]);
+    const ratioResult = await ingestSlackFiles(
+      slackClient(
+        slackFile({
+          name: "bomb.docx",
+          mimetype: OFFICE_MEDIA_TYPES.docx,
+          size: ratioBomb.byteLength,
+        }),
+      ),
+      "xoxb-test",
+      [{ id: "F_BOMB" }],
+      mock(async () => new Response(ratioBomb)) as unknown as typeof fetch,
+    );
+    expect(ratioResult.attachments).toEqual([]);
+    expect(ratioResult.warnings[0]).toMatch(/ratio|decompressed|limit/i);
+
+    // 4. Zip bomb with forged small uncompressedSize header caught during streaming inflate.
+    const forgedBomb = buildTestZip([
+      {
+        name: "word/document.xml",
+        content: new Uint8Array(128 * 1024),
+        forgedUncompressedSize: 64,
+      },
+    ]);
+    expect(() =>
+      extractOfficeText(forgedBomb, OFFICE_MEDIA_TYPES.docx, {
+        maxEntryUncompressedBytes: 4 * 1024,
+      }),
+    ).toThrow(/decompressed size limits/i);
+
+    // 5. Excessive entry count.
+    const manyEntries = buildTestZip(
+      Array.from({ length: 12 }, (_, i) => ({ name: `f${i}.xml`, content: "<a/>" })),
+    );
+    expect(() =>
+      extractOfficeText(manyEntries, OFFICE_MEDIA_TYPES.docx, { maxEntries: 10 }),
+    ).toThrow(/entry limit/i);
+
+    // 6. Path traversal entry.
+    const traversalZip = buildTestZip([
+      { name: "../etc/passwd", content: "root:x:0:0" },
+      { name: "word/document.xml", content: "<w:p><w:t>hi</w:t></w:p>" },
+    ]);
+    expect(() => extractOfficeText(traversalZip, OFFICE_MEDIA_TYPES.docx)).toThrow(
+      /path traversal/i,
+    );
+
+    // 7. Symlink entry (Unix S_IFLNK mode 0o120777 in upper 16 bits of externalFileAttributes).
+    const symlinkZip = buildTestZip([
+      {
+        name: "word/link",
+        content: "/etc/passwd",
+        externalAttrs: (0o120777 << 16) >>> 0,
+      },
+      { name: "word/document.xml", content: "<w:p><w:t>hi</w:t></w:p>" },
+    ]);
+    expect(() => extractOfficeText(symlinkZip, OFFICE_MEDIA_TYPES.docx)).toThrow(/symbolic link/i);
+
+    // 8. XXE / DOCTYPE inside Office XML.
+    const xxeDocx = buildTestZip([
+      {
+        name: "word/document.xml",
+        content:
+          '<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><w:p><w:t>&xxe;</w:t></w:p>',
+      },
+    ]);
+    expect(() => extractOfficeText(xxeDocx, OFFICE_MEDIA_TYPES.docx)).toThrow(/DOCTYPE|ENTITY/i);
+
+    // 9. Corrupt (non-ZIP) bytes.
+    const notZip = Buffer.from("not a zip archive", "utf8");
+    expect(() => extractOfficeText(notZip, OFFICE_MEDIA_TYPES.docx)).toThrow(
+      /corrupt|not a valid/i,
+    );
+
+    // 10. Empty Office document.
+    const emptyDocx = buildTestZip([
+      { name: "word/document.xml", content: "<w:document><w:body><w:p/></w:body></w:document>" },
+    ]);
+    expect(() => extractOfficeText(emptyDocx, OFFICE_MEDIA_TYPES.docx)).toThrow(
+      /no extractable text/i,
+    );
   });
 });
