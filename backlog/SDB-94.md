@@ -5,7 +5,7 @@ status: in-progress
 priority: medium
 labels: [multimedia, web, backend]
 created: 2026-12-16T17:45:58Z
-updated: 2026-12-16T17:48:33Z
+updated: 2026-12-16T17:56:27Z
 ---
 
 Images pasted into Slack are currently passed directly to `pi-durable` without resizing or dimension fitting, and `web_fetch` rejects all `image/*` responses. Unfitted oversized or malformed images can get committed into SQLite transcripts and cause provider 400 errors on every subsequent turn in that conversation.
@@ -30,8 +30,13 @@ Affected files: `src/durable-backend.ts`, `src/slack-files.ts`, `src/web-fetch.t
 
 ## Acceptance criteria
 
-- [ ] Durable backend installs createFitImagesExtension and fits inbound images via @earendil-works/pi-durable/images/fit and createNodePhotonImages() so oversized or malformed images are resized or omitted with a note before committing to SQLite transcripts.
-- [ ] Shared image signature validation (PNG, JPEG, GIF, WebP) is reused by both src/slack-files.ts and src/web-fetch.ts without duplicating magic-byte logic.
-- [ ] web_fetch supports image/png, image/jpeg, image/gif, and image/webp URLs under existing SSRF/DNS-pinning/redirect/domain-allowlist guardrails with a 5 MiB image download cap, returning { type: "image" } content alongside a { type: "text" } untrusted-content notice.
-- [ ] Non-image, non-text content types remain rejected cleanly, and README.md and tool descriptions document image URL support while keeping web_fetch opt-in.
-- [ ] Unit and integration tests cover image fitting, oversized/corrupt image handling, and multimodal web_fetch (including SSRF, redirect, cap, and magic-byte mismatch cases), and task ci passes.
+- [x] Durable backend installs createFitImagesExtension and fits inbound images via @earendil-works/pi-durable/images/fit and createNodePhotonImages() so oversized or malformed images are resized or omitted with a note before committing to SQLite transcripts.
+      Evidence: Installed createFitImagesExtension(imageProcessor) using createNodePhotonImages() on the durable registry and added fitDurableInput() in src/durable-backend.ts (commit 675f943); verified by SQLite integration tests in test/durable-backend.test.ts and test/web-fetch.test.ts.
+- [x] Shared image signature validation (PNG, JPEG, GIF, WebP) is reused by both src/slack-files.ts and src/web-fetch.ts without duplicating magic-byte logic.
+      Evidence: Extracted IMAGE_MEDIA_TYPES, isImageMediaType, and validateImageSignature into src/image-signature.ts and reused in both src/slack-files.ts and src/web-fetch.ts (commit 675f943); verified in test/slack-files.test.ts.
+- [x] web_fetch supports image/png, image/jpeg, image/gif, and image/webp URLs under existing SSRF/DNS-pinning/redirect/domain-allowlist guardrails with a 5 MiB image download cap, returning { type: "image" } content alongside a { type: "text" } untrusted-content notice.
+      Evidence: Added image/png, image/jpeg, image/gif, and image/webp support to safeWebFetch and createWebFetchExtension in src/web-fetch.ts with MAX_WEB_FETCH_IMAGE_BYTES (5 MiB), Accept header update, magic-byte validation, untrusted-content text notice plus image output, under all SSRF/DNS/redirect/allowlist guardrails (commit 675f943).
+- [x] Non-image, non-text content types remain rejected cleanly, and README.md and tool descriptions document image URL support while keeping web_fetch opt-in.
+      Evidence: Rejected non-image/non-text MIME types (including application/pdf, application/octet-stream, image/svg+xml) in src/web-fetch.ts, and documented image URL support in README.md, .env.example, src/tool-groups.ts, and web_fetch tool description while keeping web_fetch opt-in (commit 675f943).
+- [x] Unit and integration tests cover image fitting, oversized/corrupt image handling, and multimodal web_fetch (including SSRF, redirect, cap, and magic-byte mismatch cases), and task ci passes.
+      Evidence: Added unit and integration tests in test/durable-backend.test.ts, test/web-fetch.test.ts, and test/slack-files.test.ts; task ci passed (564 pass, 0 fail across 42 files).
