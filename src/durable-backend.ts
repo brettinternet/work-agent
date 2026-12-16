@@ -23,6 +23,13 @@ import {
   UsageDoc,
   type UserInput,
 } from "@earendil-works/pi-durable";
+import { createFitImagesExtension, fitImages } from "@earendil-works/pi-durable/images/fit";
+import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
+import {
+  type ImageLimits,
+  type ImageProcessor,
+  imageLimits,
+} from "@earendil-works/pi-durable/tools";
 import type {
   AgentAttachment,
   AgentBackend,
@@ -150,6 +157,7 @@ export interface DurableBackendOptions {
   logDir?: string;
   webFetch?: { enabled: boolean } & WebFetchExtensionOptions;
   operatorUserIds?: ReadonlySet<string>;
+  imageProcessor?: ImageProcessor;
 }
 
 export class AgentResponseError extends Error {
@@ -173,6 +181,18 @@ export function prepareDurableInput(
     }));
   if (images.length === 0) return text;
   return [{ type: "text", text }, ...images];
+}
+
+export async function fitDurableInput(
+  input: UserInput,
+  limits: ImageLimits,
+  processor: ImageProcessor,
+): Promise<UserInput> {
+  if (typeof input === "string") return input;
+  const fitted = await fitImages(input, limits, processor);
+  if (fitted.kind === "unchanged") return input;
+  if (fitted.notes.length === 0) return fitted.content;
+  return [...fitted.content, { type: "text", text: fitted.notes.join("\n") }];
 }
 
 function finitePositive(value: unknown): number | undefined {
@@ -260,6 +280,7 @@ export class DurableAgentBackend implements AgentBackend {
     catalog: ToolCatalog,
     coreTools: readonly ToolRegistration<any, any>[] | undefined,
     private readonly memory: MemoryStore,
+    private readonly imageProcessor: ImageProcessor,
   ) {
     this.ownedAppDb = ownedAppDb;
     this.model = modelSelection.model;
@@ -450,9 +471,11 @@ export class DurableAgentBackend implements AgentBackend {
       sections: [section("soul", () => DEFAULT_AGENT_SOUL)],
     });
 
+    const imageProcessor = options.imageProcessor ?? (await createNodePhotonImages());
     const registry = createRegistry<ToolRegistration<any, any>>();
     registry.install(soulExtension);
     registry.install(observerExtension);
+    registry.install(createFitImagesExtension(imageProcessor));
     registry.install(workspacePolicy(workspace, allowedTools));
     if (commandMode === "brokered") {
       registry.install(brokeredTools(workspace, options.brokeredToolsOptions));
@@ -584,6 +607,7 @@ export class DurableAgentBackend implements AgentBackend {
       toolCatalog,
       coreTools,
       memory,
+      imageProcessor,
     );
     activeTurnsRef = backend.activeTurns;
     return backend;
@@ -717,7 +741,18 @@ export class DurableAgentBackend implements AgentBackend {
         this.timeZone ? { timeZone: this.timeZone } : undefined,
       );
       const preparedInput = prepareDurableInput(prompt, attachments);
-      const input = timeHeader ? prependTimeHeader(preparedInput, timeHeader) : preparedInput;
+      let fittedInput = preparedInput;
+      if (typeof preparedInput !== "string") {
+        const agentDoc = await this.harness.snapshot(AgentDoc, durableId, backgroundContext);
+        const modelRef = agentDoc?.model ?? this.model;
+        const model = this.models.getModel(modelRef.provider, modelRef.modelId);
+        fittedInput = await fitDurableInput(preparedInput, imageLimits(model), this.imageProcessor);
+        if (signal?.aborted) {
+          onAbort();
+          throw signal.reason;
+        }
+      }
+      const input = timeHeader ? prependTimeHeader(fittedInput, timeHeader) : fittedInput;
       const submission = await conversation.submit(
         {
           type: "input",

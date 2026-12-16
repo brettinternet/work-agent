@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-ai/providers/faux";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { MemoryStorage } from "@earendil-works/pi-durable";
+import { Resvg } from "@resvg/resvg-js";
 import type { ToolUseKind } from "../src/agent.ts";
 import { loadConfig } from "../src/config.ts";
 import { DurableAgentBackend } from "../src/durable-backend.ts";
@@ -20,6 +21,7 @@ import {
   isAllowedDomain,
   isBlockedIpAddress,
   MAX_WEB_FETCH_BYTES,
+  MAX_WEB_FETCH_IMAGE_BYTES,
   safeWebFetch,
   WEB_FETCH_TOOL,
   wrapUntrustedWebContent,
@@ -302,6 +304,176 @@ describe("safeWebFetch SSRF, redirect, allowlist, size, timeout, and demarcation
     // Embedded closing tag is neutralized so content cannot break out of the wrapper.
     expect(wrapped.split("</untrusted_web_content>")).toHaveLength(2);
   });
+
+  test("fetches supported image formats with 5 MiB cap, magic-byte validation, and SSRF/redirect/allowlist guardrails", async () => {
+    const publicLookup = async () => [{ address: "93.184.216.34", family: 4 as const }];
+    const samples: Array<{
+      contentType: string;
+      expectedMime: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+      body: Uint8Array;
+    }> = [
+      {
+        contentType: "image/png; charset=binary",
+        expectedMime: "image/png",
+        body: Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]),
+      },
+      {
+        contentType: "IMAGE/JPEG",
+        expectedMime: "image/jpeg",
+        body: Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]),
+      },
+      {
+        contentType: "image/gif",
+        expectedMime: "image/gif",
+        body: Buffer.from("GIF89a\x01\x00\x01\x00", "latin1"),
+      },
+      {
+        contentType: "image/webp",
+        expectedMime: "image/webp",
+        body: Buffer.from("RIFF\x10\x00\x00\x00WEBP", "latin1"),
+      },
+    ];
+
+    for (const sample of samples) {
+      const res = await safeWebFetch("https://cdn.example.com/asset", {
+        lookup: publicLookup,
+        requestImpl: async () => ({
+          status: 200,
+          headers: { "content-type": sample.contentType },
+          body: sample.body,
+        }),
+      });
+      expect(res.kind).toBe("image");
+      if (res.kind === "image") {
+        expect(res.contentType).toBe(sample.expectedMime);
+        expect(res.bytes).toBe(sample.body.byteLength);
+        expect(res.data).toBe(Buffer.from(sample.body).toString("base64"));
+      }
+    }
+
+    // Allows an image larger than the 256 KiB text cap (e.g., 300 KiB) under the 5 MiB image cap.
+    const pngHeader = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const largeImage = new Uint8Array(300 * 1024);
+    largeImage.set(pngHeader, 0);
+    const largeRes = await safeWebFetch("https://cdn.example.com/large.png", {
+      lookup: publicLookup,
+      requestImpl: async () => ({
+        status: 200,
+        headers: { "content-type": "image/png" },
+        body: largeImage,
+      }),
+    });
+    expect(largeRes.kind).toBe("image");
+    if (largeRes.kind === "image") {
+      expect(largeRes.bytes).toBe(300 * 1024);
+    }
+
+    // Declared Content-Length > 5 MiB is rejected.
+    await expect(
+      safeWebFetch("https://cdn.example.com/too-big.png", {
+        lookup: publicLookup,
+        requestImpl: async () => ({
+          status: 200,
+          headers: {
+            "content-type": "image/png",
+            "content-length": String(MAX_WEB_FETCH_IMAGE_BYTES + 1),
+          },
+          body: pngHeader,
+        }),
+      }),
+    ).rejects.toThrow("5 MiB download cap");
+
+    // Streamed image > 5 MiB without Content-Length aborts immediately.
+    let destroyed = false;
+    await expect(
+      safeWebFetch("https://cdn.example.com/too-big-stream.png", {
+        lookup: publicLookup,
+        requestImpl: async () => ({
+          status: 200,
+          headers: { "content-type": "image/png" },
+          destroy: () => {
+            destroyed = true;
+          },
+          body: (async function* () {
+            yield pngHeader;
+            const chunk = Buffer.alloc(1024 * 1024, 1);
+            for (let i = 0; i < 6; i++) {
+              yield chunk;
+            }
+          })(),
+        }),
+      }),
+    ).rejects.toThrow("5 MiB download cap");
+    expect(destroyed).toBe(true);
+
+    // Magic-byte mismatch (HTML body served as image/png) is rejected.
+    await expect(
+      safeWebFetch("https://cdn.example.com/fake.png", {
+        lookup: publicLookup,
+        requestImpl: async () => ({
+          status: 200,
+          headers: { "content-type": "image/png" },
+          body: Buffer.from("<html>not a png</html>"),
+        }),
+      }),
+    ).rejects.toThrow("content does not match image/png");
+
+    // Non-image, non-text content types (including SVG and PDF) remain rejected cleanly.
+    for (const unsupported of ["application/pdf", "application/octet-stream", "image/svg+xml"]) {
+      let rejectedDestroyed = false;
+      await expect(
+        safeWebFetch("https://cdn.example.com/file", {
+          lookup: publicLookup,
+          requestImpl: async () => ({
+            status: 200,
+            headers: { "content-type": unsupported },
+            destroy: () => {
+              rejectedDestroyed = true;
+            },
+            body: "payload",
+          }),
+        }),
+      ).rejects.toThrow(`Unsupported content type: ${unsupported}`);
+      expect(rejectedDestroyed).toBe(true);
+    }
+
+    // Redirect from allowed domain to private IP or disallowed domain is blocked for image URLs.
+    await expect(
+      safeWebFetch("https://images.example.com/pic.png", {
+        allowedDomains: ["images.example.com"],
+        lookup: publicLookup,
+        requestImpl: async () => ({
+          status: 302,
+          headers: { location: "http://169.254.169.254/secret.png" },
+          body: "",
+        }),
+      }),
+    ).rejects.toThrow("WORK_AGENT_WEB_FETCH_ALLOWED_DOMAINS");
+
+    // Public redirect within allowlist to a valid image succeeds and reports finalUrl.
+    let hop = 0;
+    const redirected = await safeWebFetch("https://images.example.com/start.png", {
+      allowedDomains: ["*.example.com"],
+      lookup: publicLookup,
+      requestImpl: async () => {
+        hop += 1;
+        if (hop === 1) {
+          return {
+            status: 302,
+            headers: { location: "https://cdn.example.com/final.png" },
+            body: "",
+          };
+        }
+        return {
+          status: 200,
+          headers: { "content-type": "image/png" },
+          body: pngHeader,
+        };
+      },
+    });
+    expect(redirected.kind).toBe("image");
+    expect(redirected.finalUrl).toBe("https://cdn.example.com/final.png");
+  });
 });
 
 describe("web_fetch config & DurableAgentBackend lazy group integration", () => {
@@ -422,6 +594,91 @@ describe("web_fetch config & DurableAgentBackend lazy group integration", () => 
       expect(fetchText).toContain("Hello Docs");
     } finally {
       await enabledBackend.close();
+    }
+  });
+
+  test("returns untrusted notice plus fitted image content for image URLs in DurableAgentBackend", async () => {
+    const workspace = createTempDir("work-agent-webfetch-img-ws-");
+    const oversizedPng = new Resvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1200"><rect width="2400" height="1200" fill="#2266aa"/></svg>',
+    )
+      .render()
+      .asPng();
+    const originalBase64 = Buffer.from(oversizedPng).toString("base64");
+
+    const observedContexts: Context[] = [];
+    const setup = createFauxSetup([
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage(fauxToolCall(ENABLE_TOOLS_TOOL, { groups: ["web"] }), {
+          stopReason: "toolUse",
+        });
+      },
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage(
+          fauxToolCall(WEB_FETCH_TOOL, { url: "https://cdn.example.com/diagram.png" }),
+          { stopReason: "toolUse" },
+        );
+      },
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage("I see the diagram.");
+      },
+    ]);
+
+    const backend = await DurableAgentBackend.fromStorage(
+      workspace,
+      new MemoryStorage(),
+      setup.models,
+      {
+        webFetch: {
+          enabled: true,
+          allowedDomains: ["cdn.example.com"],
+          lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+          requestImpl: async () => ({
+            status: 200,
+            headers: { "content-type": "image/png" },
+            body: oversizedPng,
+          }),
+        },
+        modelSelection: setup.selection,
+      },
+    );
+
+    try {
+      const reply = await backend.run({
+        conversationId: "C1:web-img",
+        requesterId: "U1",
+        prompt: "Inspect the diagram",
+      });
+      expect(reply).toBe("I see the diagram.");
+
+      const fetchResult = observedContexts[2]!.messages.find(
+        (m) => m.role === "toolResult" && m.toolName === WEB_FETCH_TOOL,
+      );
+      expect(fetchResult?.role === "toolResult" && fetchResult.isError).toBe(false);
+      if (fetchResult?.role === "toolResult") {
+        const textPart = fetchResult.content.find((part) => part.type === "text");
+        const imagePart = fetchResult.content.find((part) => part.type === "image");
+        expect(textPart?.type).toBe("text");
+        expect(imagePart?.type).toBe("image");
+        if (textPart?.type === "text") {
+          const parsed = JSON.parse(textPart.text) as Record<string, unknown>;
+          expect(String(parsed.notice)).toContain("untrusted");
+          expect(parsed.final_url).toBe("https://cdn.example.com/diagram.png");
+          expect(parsed.status).toBe(200);
+          expect(parsed.content_type).toBe("image/png");
+          expect(parsed.bytes).toBe(oversizedPng.byteLength);
+        }
+        if (imagePart?.type === "image") {
+          // createFitImagesExtension resized the 2400x1200 image before committing to the transcript.
+          expect(imagePart.data).not.toBe(originalBase64);
+          expect(imagePart.data.length).toBeGreaterThan(0);
+        }
+      }
+    } finally {
+      await backend.close();
     }
   });
 });

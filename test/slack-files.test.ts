@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import type { App } from "@slack/bolt";
+import { IMAGE_MEDIA_TYPES, validateImageSignature } from "../src/image-signature.ts";
 import { ingestSlackFiles, SLACK_FILE_LIMITS } from "../src/slack-files.ts";
 
 function slackClient(file: Record<string, unknown>): App["client"] {
@@ -109,5 +110,33 @@ describe("Slack file ingestion", () => {
     const result = await ingestSlackFiles(client, "xoxb-test", files, fetcher);
     expect(info).toHaveBeenCalledTimes(SLACK_FILE_LIMITS.maxFiles);
     expect(result.warnings.at(-1)).toContain("at most 4 files");
+  });
+
+  test("shared validateImageSignature validates PNG, JPEG, GIF87a/89a, and WebP magic bytes", () => {
+    expect([...IMAGE_MEDIA_TYPES]).toEqual(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]);
+    const gif87a = Buffer.from("GIF87a", "ascii");
+    const gif89a = Buffer.from("GIF89a", "ascii");
+    const webp = Buffer.from("RIFF\x00\x00\x00\x00WEBP", "latin1");
+
+    expect(() => validateImageSignature(png, "image/png")).not.toThrow();
+    expect(() => validateImageSignature(jpeg, "image/jpeg")).not.toThrow();
+    expect(() => validateImageSignature(gif87a, "image/gif")).not.toThrow();
+    expect(() => validateImageSignature(gif89a, "image/gif")).not.toThrow();
+    expect(() => validateImageSignature(webp, "image/webp")).not.toThrow();
+
+    expect(() => validateImageSignature(jpeg, "image/png")).toThrow("does not match image/png");
+    expect(() => validateImageSignature(png, "image/jpeg")).toThrow("does not match image/jpeg");
+    expect(() => validateImageSignature(Buffer.from("GIF88a"), "image/gif")).toThrow(
+      "does not match image/gif",
+    );
+    expect(() =>
+      validateImageSignature(Buffer.from("RIFF\x00\x00\x00\x00AVI "), "image/webp"),
+    ).toThrow("does not match image/webp");
+    expect(() => validateImageSignature(new Uint8Array(0), "image/png")).toThrow(
+      "does not match image/png",
+    );
   });
 });

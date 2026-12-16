@@ -3,6 +3,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import type { Context } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import {
   fauxAssistantMessage,
@@ -10,6 +11,7 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
 import { MemoryStorage } from "@earendil-works/pi-durable";
+import { Resvg } from "@resvg/resvg-js";
 import {
   AgentBudgetExceededError,
   type AgentRunObserver,
@@ -349,6 +351,89 @@ describe("DurableAgentBackend", () => {
       { type: "text", text: "inspect" },
       { type: "image", data: "AAAA", mimeType: "image/png" },
     ]);
+  });
+
+  test("fits oversized inbound images and omits corrupt inbound images with notes before committing to SQLite", async () => {
+    const workspace = createTempDir("work-agent-imgfit-ws-");
+    const stateDir = join(createTempDir("work-agent-imgfit-state-"), "durable");
+    const store = await openStore(stateDir);
+
+    const oversizedPng = new Resvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1200"><rect width="2400" height="1200" fill="#335577"/></svg>',
+    )
+      .render()
+      .asPng();
+    const oversizedBase64 = Buffer.from(oversizedPng).toString("base64");
+    // Valid PNG magic header followed by truncated/corrupt payload that Photon cannot decode.
+    const corruptPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00]);
+    const corruptBase64 = corruptPng.toString("base64");
+
+    const observedContexts: Context[] = [];
+    const { models, selection } = createFauxSetup([
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage("Reviewed fitted image.");
+      },
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage("Follow-up succeeded.");
+      },
+    ]);
+
+    const backend = await DurableAgentBackend.fromStorage(workspace, store.storage, models, {
+      store,
+      modelSelection: selection,
+    });
+
+    try {
+      const reply1 = await backend.run({
+        conversationId: "C1:img-fit",
+        requesterId: "U1",
+        prompt: "Check these screenshots",
+        attachments: [
+          {
+            kind: "image",
+            name: "big.png",
+            mediaType: "image/png",
+            data: oversizedBase64,
+          },
+          {
+            kind: "image",
+            name: "broken.png",
+            mediaType: "image/png",
+            data: corruptBase64,
+          },
+        ],
+      });
+      expect(reply1).toBe("Reviewed fitted image.");
+
+      const userMessage = observedContexts[0]!.messages.find((m) => m.role === "user");
+      expect(userMessage?.role).toBe("user");
+      expect(Array.isArray(userMessage?.content)).toBe(true);
+      if (userMessage?.role === "user" && Array.isArray(userMessage.content)) {
+        const images = userMessage.content.filter((part) => part.type === "image");
+        const texts = userMessage.content
+          .filter((part) => part.type === "text")
+          .map((part) => part.text)
+          .join("\n");
+        // Only the resized valid image survives; the corrupt image is omitted.
+        expect(images).toHaveLength(1);
+        expect(images[0]!.data).not.toBe(oversizedBase64);
+        expect(images[0]!.data).not.toBe(corruptBase64);
+        expect(texts).toContain("Resized from 2400x1200");
+        expect(texts).toContain("cannot be prepared for the model and was left out");
+      }
+
+      // Subsequent turn in the same SQLite conversation works cleanly without corrupt image poisoning.
+      const reply2 = await backend.run({
+        conversationId: "C1:img-fit",
+        requesterId: "U1",
+        prompt: "What else?",
+      });
+      expect(reply2).toBe("Follow-up succeeded.");
+    } finally {
+      await backend.close();
+    }
   });
 });
 
