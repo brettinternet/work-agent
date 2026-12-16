@@ -1,5 +1,11 @@
 export type ImageMediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
 
+export interface PdfImagePage {
+  pageNumber: number;
+  mediaType: "image/png";
+  data: string;
+}
+
 export type AgentAttachment =
   | {
       kind: "text";
@@ -12,6 +18,17 @@ export type AgentAttachment =
       name: string;
       mediaType: ImageMediaType;
       data: string;
+    }
+  | {
+      kind: "pdf-images";
+      name: string;
+      mediaType: "application/pdf";
+      title?: string;
+      totalPages: number;
+      renderedPages: number;
+      omittedPages: number;
+      truncated: boolean;
+      pages: readonly PdfImagePage[];
     };
 
 export interface ThreadHistoryOptions {

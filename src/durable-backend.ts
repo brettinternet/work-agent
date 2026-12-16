@@ -178,13 +178,25 @@ export function prepareDurableInput(
   attachments: readonly AgentAttachment[] = [],
 ): UserInput {
   const text = prepareTextPrompt([prompt], attachments, "Review the attached Slack file(s).");
-  const images = attachments
-    .filter((attachment) => attachment.kind === "image")
-    .map((attachment) => ({
-      type: "image" as const,
-      data: attachment.data,
-      mimeType: attachment.mediaType,
-    }));
+  const images = attachments.flatMap((attachment) => {
+    if (attachment.kind === "image") {
+      return [
+        {
+          type: "image" as const,
+          data: attachment.data,
+          mimeType: attachment.mediaType,
+        },
+      ];
+    }
+    if (attachment.kind === "pdf-images") {
+      return attachment.pages.map((page) => ({
+        type: "image" as const,
+        data: page.data,
+        mimeType: page.mediaType,
+      }));
+    }
+    return [];
+  });
   if (images.length === 0) return text;
   return [{ type: "text", text }, ...images];
 }

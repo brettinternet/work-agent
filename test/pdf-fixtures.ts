@@ -9,8 +9,14 @@ function escapePdfLiteral(value: string): string {
  */
 export function buildTestPdf(
   pages: readonly string[],
-  options: { title?: string; encrypted?: boolean } = {},
+  options: {
+    title?: string;
+    encrypted?: boolean;
+    pageSize?: readonly [number, number];
+    fillRgb?: readonly [number, number, number];
+  } = {},
 ): Buffer<ArrayBuffer> {
+  const [pageWidth, pageHeight] = options.pageSize ?? [612, 792];
   const objects: string[] = [];
   const addObject = (body: string): number => {
     objects.push(body);
@@ -24,21 +30,25 @@ export function buildTestPdf(
   const pageIds: number[] = [];
   for (const pageText of pages) {
     let stream = "q\nQ";
+    if (options.fillRgb) {
+      const [r, g, b] = options.fillRgb;
+      stream = `q\n${r} ${g} ${b} rg\n0 0 ${pageWidth} ${pageHeight} re f\nQ`;
+    }
     if (pageText) {
       const lines = pageText.split("\n");
-      const ops = ["BT", "/F1 12 Tf", "14 TL", "72 750 Td"];
+      const ops = ["BT", "/F1 12 Tf", "14 TL", `72 ${Math.max(40, pageHeight - 42)} Td`];
       for (const [index, line] of lines.entries()) {
         if (index > 0) ops.push("T*");
         ops.push(`(${escapePdfLiteral(line)}) Tj`);
       }
       ops.push("ET");
-      stream = ops.join("\n");
+      stream = options.fillRgb ? `${stream}\n${ops.join("\n")}` : ops.join("\n");
     }
     const contentId = addObject(
       `<< /Length ${Buffer.byteLength(stream, "latin1")} >>\nstream\n${stream}\nendstream`,
     );
     const pageId = addObject(
-      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`,
+      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`,
     );
     pageIds.push(pageId);
   }

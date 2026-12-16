@@ -1,4 +1,5 @@
-import { getDocumentProxy } from "unpdf";
+import { getDocumentProxy, renderPageAsImage } from "unpdf";
+import { validateImageSignature } from "./image-signature.ts";
 
 type PdfDocument = Awaited<ReturnType<typeof getDocumentProxy>>;
 
@@ -9,6 +10,13 @@ export const PDF_LIMITS = {
   maxPages: 50,
   maxChars: 32_000,
   timeoutMs: 15_000,
+  minTextChars: 1,
+  maxRasterPages: 4,
+  rasterScale: 1.5,
+  maxRasterDimension: 1_600,
+  maxRasterPixels: 2_560_000,
+  maxRasterCanvasPixels: 16_777_216,
+  maxRasterBytes: 4 * 1024 * 1024,
 } as const;
 
 export type PdfExtractionErrorCode = "oversized" | "encrypted" | "corrupt" | "empty" | "timeout";
@@ -28,7 +36,21 @@ export interface PdfExtractionOptions {
   maxPages?: number;
   maxChars?: number;
   timeoutMs?: number;
+  minTextChars?: number;
+  rasterFallback?: boolean;
+  maxRasterPages?: number;
+  rasterScale?: number;
+  maxRasterDimension?: number;
+  maxRasterPixels?: number;
+  maxRasterCanvasPixels?: number;
+  maxRasterBytes?: number;
   signal?: AbortSignal;
+  /** Internal/test hook for overriding page rasterization. */
+  renderPage?: (
+    doc: PdfDocument,
+    pageNumber: number,
+    options: { scale: number; maxCanvasPixels: number },
+  ) => Promise<Uint8Array>;
 }
 
 export interface PdfExtractionResult {
@@ -38,6 +60,30 @@ export interface PdfExtractionResult {
   extractedPages: number;
   truncated: boolean;
 }
+
+export interface PdfRasterizedPage {
+  pageNumber: number;
+  mediaType: "image/png";
+  data: Uint8Array;
+  width: number;
+  height: number;
+}
+
+export interface PdfTextResult extends PdfExtractionResult {
+  kind: "text";
+}
+
+export interface PdfImagesResult {
+  kind: "images";
+  pages: PdfRasterizedPage[];
+  title?: string;
+  totalPages: number;
+  renderedPages: number;
+  omittedPages: number;
+  truncated: boolean;
+}
+
+export type PdfContentResult = PdfTextResult | PdfImagesResult;
 
 const PDF_HEADER = [0x25, 0x50, 0x44, 0x46, 0x2d] as const; // "%PDF-"
 
@@ -60,7 +106,7 @@ function hasPdfSignature(bytes: Uint8Array): boolean {
 function classifyPdfError(error: unknown, timedOut: boolean): PdfExtractionError {
   if (error instanceof PdfExtractionError) return error;
   if (timedOut) {
-    return new PdfExtractionError("timeout", "PDF text extraction timed out");
+    return new PdfExtractionError("timeout", "PDF processing timed out");
   }
   const name = error instanceof Error ? error.name : "";
   const message = error instanceof Error ? error.message : String(error);
@@ -69,6 +115,9 @@ function classifyPdfError(error: unknown, timedOut: boolean): PdfExtractionError
       "encrypted",
       "PDF is password-protected or encrypted and cannot be read",
     );
+  }
+  if (/maxCanvasPixels/i.test(message)) {
+    return new PdfExtractionError("oversized", "PDF page exceeds rasterization pixel cap");
   }
   return new PdfExtractionError("corrupt", "PDF is corrupt or unreadable");
 }
@@ -102,12 +151,12 @@ function extractPageText(items: readonly unknown[]): string {
 function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
     return Promise.reject(
-      signal.reason ?? new PdfExtractionError("timeout", "PDF text extraction timed out"),
+      signal.reason ?? new PdfExtractionError("timeout", "PDF processing timed out"),
     );
   }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => {
-      reject(signal.reason ?? new PdfExtractionError("timeout", "PDF text extraction timed out"));
+      reject(signal.reason ?? new PdfExtractionError("timeout", "PDF processing timed out"));
     };
     signal.addEventListener("abort", onAbort, { once: true });
     promise.then(
@@ -123,14 +172,55 @@ function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T>
   });
 }
 
-export async function extractPdfText(
+async function defaultRenderPdfPage(
+  doc: PdfDocument,
+  pageNumber: number,
+  options: { scale: number; maxCanvasPixels: number },
+): Promise<Uint8Array> {
+  return renderPageAsImage(doc, pageNumber, {
+    canvasImport: () => import("@napi-rs/canvas"),
+    scale: options.scale,
+    maxCanvasPixels: options.maxCanvasPixels,
+    format: "png",
+  });
+}
+
+export async function extractPdfContent(
   bytes: Uint8Array,
   options: PdfExtractionOptions = {},
-): Promise<PdfExtractionResult> {
+): Promise<PdfContentResult> {
   const maxBytes = options.maxBytes ?? PDF_LIMITS.maxBytes;
   const maxPages = Math.max(1, Math.floor(options.maxPages ?? PDF_LIMITS.maxPages));
   const maxChars = Math.max(256, Math.floor(options.maxChars ?? PDF_LIMITS.maxChars));
   const timeoutMs = Math.max(1, Math.floor(options.timeoutMs ?? PDF_LIMITS.timeoutMs));
+  const minTextChars = Math.max(1, Math.floor(options.minTextChars ?? PDF_LIMITS.minTextChars));
+  const rasterFallback = options.rasterFallback ?? true;
+  const maxRasterPages = Math.max(
+    1,
+    Math.floor(options.maxRasterPages ?? PDF_LIMITS.maxRasterPages),
+  );
+  const rasterScale =
+    options.rasterScale !== undefined &&
+    Number.isFinite(options.rasterScale) &&
+    options.rasterScale > 0
+      ? options.rasterScale
+      : PDF_LIMITS.rasterScale;
+  const maxRasterDimension = Math.max(
+    64,
+    Math.floor(options.maxRasterDimension ?? PDF_LIMITS.maxRasterDimension),
+  );
+  const maxRasterPixels = Math.max(
+    4_096,
+    Math.floor(options.maxRasterPixels ?? PDF_LIMITS.maxRasterPixels),
+  );
+  const maxRasterCanvasPixels = Math.max(
+    maxRasterPixels,
+    Math.floor(options.maxRasterCanvasPixels ?? PDF_LIMITS.maxRasterCanvasPixels),
+  );
+  const maxRasterBytes = Math.max(
+    1_024,
+    Math.floor(options.maxRasterBytes ?? PDF_LIMITS.maxRasterBytes),
+  );
 
   if (bytes.byteLength > maxBytes) {
     throw new PdfExtractionError("oversized", `PDF exceeds the ${maxBytes}-byte limit`);
@@ -143,17 +233,17 @@ export async function extractPdfText(
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
-    controller.abort(new PdfExtractionError("timeout", "PDF text extraction timed out"));
+    controller.abort(new PdfExtractionError("timeout", "PDF processing timed out"));
   }, timeoutMs);
   const onCallerAbort = () => {
     timedOut = true;
     controller.abort(
-      options.signal?.reason ?? new PdfExtractionError("timeout", "PDF text extraction timed out"),
+      options.signal?.reason ?? new PdfExtractionError("timeout", "PDF processing timed out"),
     );
   };
   if (options.signal?.aborted) {
     clearTimeout(timer);
-    throw new PdfExtractionError("timeout", "PDF text extraction timed out");
+    throw new PdfExtractionError("timeout", "PDF processing timed out");
   }
   options.signal?.addEventListener("abort", onCallerAbort, { once: true });
 
@@ -187,7 +277,7 @@ export async function extractPdfText(
 
     for (let pageNumber = 1; pageNumber <= pageLimit; pageNumber++) {
       if (controller.signal.aborted) {
-        throw new PdfExtractionError("timeout", "PDF text extraction timed out");
+        throw new PdfExtractionError("timeout", "PDF processing timed out");
       }
       const page = await raceWithSignal(doc.getPage(pageNumber), controller.signal);
       try {
@@ -216,25 +306,120 @@ export async function extractPdfText(
     }
 
     const combined = pageTexts.join("\n\n").trim();
-    if (!combined) {
+    const nonWhitespaceChars = combined.replace(/\s+/g, "").length;
+    if (nonWhitespaceChars >= minTextChars) {
+      const truncatedByPages = totalPages > maxPages;
+      const truncated = truncatedByChars || truncatedByPages;
+      const text = truncated
+        ? `${combined}\n[truncated: extracted ${extractedPages} of ${totalPages} pages]`
+        : combined;
+
+      return {
+        kind: "text",
+        text,
+        ...(title ? { title } : {}),
+        totalPages,
+        extractedPages,
+        truncated,
+      };
+    }
+
+    if (!rasterFallback) {
       throw new PdfExtractionError(
         "empty",
         "PDF contains no extractable text (it may be scanned or image-only)",
       );
     }
 
-    const truncatedByPages = totalPages > maxPages;
-    const truncated = truncatedByChars || truncatedByPages;
-    const text = truncated
-      ? `${combined}\n[truncated: extracted ${extractedPages} of ${totalPages} pages]`
-      : combined;
+    const rasterPageLimit = Math.min(totalPages, maxRasterPages);
+    const render = options.renderPage ?? defaultRenderPdfPage;
+    const pages: PdfRasterizedPage[] = [];
+    let totalRasterBytes = 0;
 
+    for (let pageNumber = 1; pageNumber <= rasterPageLimit; pageNumber++) {
+      if (controller.signal.aborted) {
+        throw new PdfExtractionError("timeout", "PDF processing timed out");
+      }
+      const page = await raceWithSignal(doc.getPage(pageNumber), controller.signal);
+      let baseWidth: number;
+      let baseHeight: number;
+      try {
+        const viewport = page.getViewport({ scale: 1 });
+        baseWidth = viewport.width;
+        baseHeight = viewport.height;
+      } finally {
+        page.cleanup();
+      }
+
+      if (
+        !Number.isFinite(baseWidth) ||
+        !Number.isFinite(baseHeight) ||
+        baseWidth <= 0 ||
+        baseHeight <= 0
+      ) {
+        throw new PdfExtractionError("corrupt", "PDF page has invalid dimensions");
+      }
+
+      let scale = rasterScale;
+      const maxDim = Math.max(baseWidth, baseHeight);
+      if (maxDim * scale > maxRasterDimension) {
+        scale = maxRasterDimension / maxDim;
+      }
+      const scaledPixels = baseWidth * scale * (baseHeight * scale);
+      if (scaledPixels > maxRasterPixels) {
+        scale *= Math.sqrt(maxRasterPixels / scaledPixels);
+      }
+      if (!Number.isFinite(scale) || scale <= 0) {
+        throw new PdfExtractionError("oversized", "PDF page exceeds rasterization pixel cap");
+      }
+      const width = Math.max(1, Math.round(baseWidth * scale));
+      const height = Math.max(1, Math.round(baseHeight * scale));
+
+      const png = await raceWithSignal(
+        render(doc, pageNumber, {
+          scale,
+          maxCanvasPixels: maxRasterCanvasPixels,
+        }),
+        controller.signal,
+      );
+      if (controller.signal.aborted) {
+        throw new PdfExtractionError("timeout", "PDF processing timed out");
+      }
+      validateImageSignature(png, "image/png");
+
+      if (totalRasterBytes + png.byteLength > maxRasterBytes) {
+        if (pages.length === 0) {
+          throw new PdfExtractionError(
+            "oversized",
+            `Rasterized PDF page exceeds the ${maxRasterBytes}-byte limit`,
+          );
+        }
+        break;
+      }
+      totalRasterBytes += png.byteLength;
+      pages.push({
+        pageNumber,
+        mediaType: "image/png",
+        data: png,
+        width,
+        height,
+      });
+    }
+
+    if (pages.length === 0) {
+      throw new PdfExtractionError("empty", "PDF contains no extractable text or renderable pages");
+    }
+
+    const renderedPages = pages.length;
+    const omittedPages = Math.max(0, totalPages - renderedPages);
     return {
-      text,
+      kind: "images",
+      pages,
       ...(title ? { title } : {}),
       totalPages,
-      extractedPages,
-      truncated,
+      renderedPages,
+      omittedPages,
+      truncated: omittedPages > 0,
     };
   } catch (error) {
     throw classifyPdfError(error, timedOut || controller.signal.aborted);
@@ -253,4 +438,18 @@ export async function extractPdfText(
       }
     }
   }
+}
+
+export async function extractPdfText(
+  bytes: Uint8Array,
+  options: PdfExtractionOptions = {},
+): Promise<PdfExtractionResult> {
+  const result = await extractPdfContent(bytes, { ...options, rasterFallback: false });
+  if (result.kind !== "text") {
+    throw new PdfExtractionError(
+      "empty",
+      "PDF contains no extractable text (it may be scanned or image-only)",
+    );
+  }
+  return result;
 }

@@ -777,16 +777,116 @@ describe("web_fetch config & DurableAgentBackend lazy group integration", () => 
       }),
     ).rejects.toThrow(/encrypted|password/i);
 
-    // Empty / scanned PDF fails with a clear error.
-    await expect(
-      safeWebFetch("https://docs.example.com/scan.pdf", {
-        lookup: publicLookup,
-        requestImpl: async () => ({
-          status: 200,
-          headers: { "content-type": "application/pdf" },
-          body: buildTestPdf([""]),
-        }),
+    // Empty / scanned PDF falls back to bounded PNG page rasterization with page-cap metadata.
+    const scannedResult = await safeWebFetch("https://docs.example.com/scan.pdf", {
+      lookup: publicLookup,
+      maxPdfRasterPages: 2,
+      requestImpl: async () => ({
+        status: 200,
+        headers: { "content-type": "application/pdf" },
+        body: buildTestPdf(["", "", ""], { title: "Scanned Contract" }),
       }),
-    ).rejects.toThrow(/no extractable text|scanned|image-only/i);
+    });
+    expect(scannedResult.kind).toBe("pdf-images");
+    if (scannedResult.kind === "pdf-images") {
+      expect(scannedResult.title).toBe("Scanned Contract");
+      expect(scannedResult.totalPages).toBe(3);
+      expect(scannedResult.renderedPages).toBe(2);
+      expect(scannedResult.omittedPages).toBe(1);
+      expect(scannedResult.truncated).toBe(true);
+      expect(scannedResult.pages).toHaveLength(2);
+      expect(scannedResult.pages[0]?.mediaType).toBe("image/png");
+      expect(scannedResult.pages[0]?.bytes).toBeGreaterThan(0);
+    }
+  });
+
+  test("returns untrusted notice, omission note, and fitted page images for scanned PDFs in DurableAgentBackend", async () => {
+    const workspace = createTempDir("work-agent-webfetch-pdf-scan-ws-");
+    const scannedPdf = buildTestPdf(["", "", "", "", ""], {
+      title: "Figma Export",
+      pageSize: [1800, 1200],
+      fillRgb: [0.15, 0.35, 0.65],
+    });
+
+    const observedContexts: Context[] = [];
+    const setup = createFauxSetup([
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage(fauxToolCall(ENABLE_TOOLS_TOOL, { groups: ["web"] }), {
+          stopReason: "toolUse",
+        });
+      },
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage(
+          fauxToolCall(WEB_FETCH_TOOL, { url: "https://cdn.example.com/export.pdf" }),
+          { stopReason: "toolUse" },
+        );
+      },
+      (ctx) => {
+        observedContexts.push(ctx);
+        return fauxAssistantMessage("Reviewed the scanned PDF pages.");
+      },
+    ]);
+
+    const backend = await DurableAgentBackend.fromStorage(
+      workspace,
+      new MemoryStorage(),
+      setup.models,
+      {
+        webFetch: {
+          enabled: true,
+          allowedDomains: ["cdn.example.com"],
+          maxPdfRasterPages: 2,
+          lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+          requestImpl: async () => ({
+            status: 200,
+            headers: { "content-type": "application/pdf" },
+            body: scannedPdf,
+          }),
+        },
+        modelSelection: setup.selection,
+      },
+    );
+
+    try {
+      const reply = await backend.run({
+        conversationId: "C1:web-pdf-scan",
+        requesterId: "U1",
+        prompt: "Inspect the exported slides",
+      });
+      expect(reply).toBe("Reviewed the scanned PDF pages.");
+
+      const fetchResult = observedContexts[2]!.messages.find(
+        (m) => m.role === "toolResult" && m.toolName === WEB_FETCH_TOOL,
+      );
+      expect(fetchResult?.role === "toolResult" && fetchResult.isError).toBe(false);
+      if (fetchResult?.role === "toolResult") {
+        const textPart = fetchResult.content.find((part) => part.type === "text");
+        const imageParts = fetchResult.content.filter((part) => part.type === "image");
+        expect(textPart?.type).toBe("text");
+        expect(imageParts).toHaveLength(2);
+        if (textPart?.type === "text") {
+          const parsed = JSON.parse(textPart.text) as Record<string, unknown>;
+          expect(String(parsed.notice)).toContain("untrusted");
+          expect(parsed.final_url).toBe("https://cdn.example.com/export.pdf");
+          expect(parsed.title).toBe("Figma Export");
+          expect(parsed.total_pages).toBe(5);
+          expect(parsed.rendered_pages).toBe(2);
+          expect(parsed.omitted_pages).toBe(3);
+          expect(parsed.truncated).toBe(true);
+          expect(String(parsed.omission_note)).toContain("3 additional page(s) omitted");
+        }
+        for (const imagePart of imageParts) {
+          expect(imagePart.type).toBe("image");
+          if (imagePart.type === "image") {
+            expect(imagePart.mimeType).toBe("image/png");
+            expect(imagePart.data.length).toBeGreaterThan(0);
+          }
+        }
+      }
+    } finally {
+      await backend.close();
+    }
   });
 });
