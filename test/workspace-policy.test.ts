@@ -5,12 +5,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionResult } from "@earendil-works/pi-durable";
+import { redactSecrets, redactStructuredSecrets } from "../src/secret-redaction.ts";
 import {
   checkWorkspaceToolCall,
   createWorkspaceTools,
   filterSensitiveToolOutput,
   isPathInWorkspace,
   isSensitiveWorkspacePath,
+  workspacePolicy,
 } from "../src/workspace-policy.ts";
 
 function resultText(result: unknown): string {
@@ -434,5 +436,207 @@ describe("workspace policy", () => {
         BACKGROUND_CONTEXT,
       ),
     ).rejects.toThrow("sensitive");
+  });
+
+  test("workspacePolicy afterTool redacts structured secrets from read, grep, and edit output while preserving image blocks", async () => {
+    const temporaryWorkspace = createTempDir("slack-agent-secret-redaction-");
+    const secretFile = join(temporaryWorkspace, "notes.txt");
+    const pemBlock = [
+      ["-----BEGIN", "RSA PRIVATE KEY-----"].join(" "),
+      "MIIEowIBAAKCAQEAtokenBodyLine1234567890",
+      ["-----END", "RSA PRIVATE KEY-----"].join(" "),
+    ].join("\n");
+    const secretsContent = [
+      pemBlock,
+      "slack_bot = xoxb-1234567890-abcdef123456",
+      "slack_app = xapp-1-A1234567890-secretapp",
+      "gh_classic = ghp_1234567890abcdefghijklmnop",
+      "gh_pat = github_pat_11ABCDEFG0123456789abcdef",
+      "anthropic = sk-ant-api03-abcdefghijklmnopqrstuvwxyz",
+      "openai = sk-proj-abcdefghijklmnopqrstuvwxyz1234",
+      "linear = lin_api_1234567890abcdef1234",
+      "aws = AKIAIOSFODNN7EXAMPLE",
+      "url = https://deploy:s3cr3tp4ss@git.example.com/org/repo.git",
+      "auth = Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig",
+      "marker = keep-me",
+    ].join("\n");
+    writeFileSync(secretFile, `${secretsContent}\n`);
+
+    const policy = workspacePolicy(temporaryWorkspace, ["read", "grep", "edit", "find", "ls"]);
+    const afterTool = (
+      policy.hooks![0]!.handlers as {
+        afterTool: (
+          call: { name: string; arguments: Record<string, unknown> },
+          result: ToolExecutionResult,
+        ) => ToolExecutionResult | undefined;
+      }
+    ).afterTool;
+    const tools = new Map((policy.tools ?? []).map((tool) => [tool.name, tool]));
+    const api = {} as never;
+
+    const leakedTokens = [
+      "MIIEowIBAAKCAQEAtokenBodyLine1234567890",
+      "xoxb-1234567890",
+      "xapp-1-A1234567890",
+      "ghp_1234567890",
+      "github_pat_11ABCDEFG",
+      "sk-ant-api03-abcdefgh",
+      "sk-proj-abcdefgh",
+      "lin_api_1234567890abcdef",
+      "AKIAIOSFODNN7EXAMPLE",
+      "s3cr3tp4ss",
+      "eyJhbGciOiJIUzI1NiJ9",
+    ];
+
+    // read
+    const readRaw = (await tools
+      .get("read")!
+      .execute({ path: "notes.txt" }, api, BACKGROUND_CONTEXT)) as ToolExecutionResult;
+    const readFiltered = afterTool({ name: "read", arguments: { path: "notes.txt" } }, readRaw);
+    expect(readFiltered).toBeDefined();
+    const readText = resultText(readFiltered);
+    for (const secret of leakedTokens) {
+      expect(readText).not.toContain(secret);
+    }
+    expect(readText).toContain("[REDACTED PRIVATE KEY]");
+    expect(readText).toContain("https://deploy:[REDACTED]@git.example.com/org/repo.git");
+    expect(readText).toContain("Bearer [REDACTED]");
+    expect(readText).toContain("marker = keep-me");
+
+    // grep (combines sensitive-path filtering and structured content redaction)
+    const grepRaw = (await tools
+      .get("grep")!
+      .execute(
+        { pattern: "slack_bot|aws|marker" },
+        api,
+        BACKGROUND_CONTEXT,
+      )) as ToolExecutionResult;
+    const grepFiltered = afterTool(
+      { name: "grep", arguments: { pattern: "slack_bot|aws|marker" } },
+      grepRaw,
+    );
+    expect(grepFiltered).toBeDefined();
+    const grepText = resultText(grepFiltered);
+    expect(grepText).not.toContain("xoxb-1234567890");
+    expect(grepText).not.toContain("AKIAIOSFODNN7EXAMPLE");
+    expect(grepText).toContain("[REDACTED]");
+    expect(grepText).toContain("marker = keep-me");
+
+    const grepCombined = afterTool(
+      { name: "grep", arguments: { path: "." } },
+      {
+        output: [
+          {
+            type: "text",
+            text: ".env:1: SECRET=1\nnotes.txt:2: slack_bot = xoxb-1234567890-abcdef123456",
+          },
+        ],
+      },
+    );
+    expect(resultText(grepCombined)).toBe("notes.txt:2: slack_bot = [REDACTED]");
+
+    // edit (unified diff output)
+    const editRaw = (await tools.get("edit")!.execute(
+      {
+        path: "notes.txt",
+        edits: [
+          {
+            oldText: "marker = keep-me",
+            newText: "marker = updated",
+          },
+        ],
+      },
+      api,
+      BACKGROUND_CONTEXT,
+    )) as ToolExecutionResult;
+    const editFiltered = afterTool({ name: "edit", arguments: { path: "notes.txt" } }, editRaw);
+    expect(editFiltered).toBeDefined();
+    const editText = resultText(editFiltered);
+    expect(editText).not.toContain("s3cr3tp4ss");
+    expect(editText).not.toContain("eyJhbGciOiJIUzI1NiJ9");
+    expect(editText).toContain("https://deploy:[REDACTED]@git.example.com/org/repo.git");
+    expect(editText).toContain("Bearer [REDACTED]");
+    expect(editText).toContain("-marker = keep-me");
+    expect(editText).toContain("+marker = updated");
+
+    // image blocks are left untouched
+    const imageBlock = {
+      type: "image" as const,
+      data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      mimeType: "image/png",
+    };
+    const imageResult: ToolExecutionResult = {
+      output: [{ type: "text", text: "Read image file [image/png]" }, imageBlock],
+    };
+    expect(
+      afterTool({ name: "read", arguments: { path: "diagram.png" } }, imageResult),
+    ).toBeUndefined();
+
+    const mixedResult: ToolExecutionResult = {
+      output: [{ type: "text", text: "caption with xoxb-1234567890-abcdef123456" }, imageBlock],
+    };
+    const mixedFiltered = afterTool(
+      { name: "read", arguments: { path: "diagram.png" } },
+      mixedResult,
+    );
+    expect(mixedFiltered?.output?.[0]).toEqual({
+      type: "text",
+      text: "caption with [REDACTED]",
+    });
+    expect(mixedFiltered?.output?.[1]).toBe(imageBlock);
+
+    // find/ls path filtering remains active without applying content redaction
+    const findResult = afterTool(
+      { name: "find", arguments: { path: "." } },
+      { output: [{ type: "text", text: ".env\nnotes.txt" }] },
+    );
+    expect(resultText(findResult)).toBe("notes.txt");
+    expect(
+      afterTool(
+        { name: "ls", arguments: { path: "." } },
+        { output: [{ type: "text", text: "notes.txt" }] },
+      ),
+    ).toBeUndefined();
+  });
+
+  test("structured redaction preserves ordinary source code, JSON, and hashes while full redactSecrets redacts generic assignments", () => {
+    const ordinarySource = [
+      "const schema = Type.Object({",
+      "  token: Type.String(),",
+      "  password: config.dbPassword,",
+      '  api_key: process.env.API_KEY ?? "fallback",',
+      "  authHeader: `Bearer ${token}`,",
+      '  docsUrl: "https://example.com:8443/docs?email=user@example.com",',
+      '  commit: "1bf4d5a7c8e9f0123456789abcdef0123456789a",',
+      '  sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",',
+      '  prefixCheck: value.startsWith("xoxb-") || value.startsWith("xapp-"),',
+      "});",
+      '{"secret_key": "placeholderValue", "token": "not-a-prefixed-token"}',
+    ].join("\n");
+
+    expect(redactStructuredSecrets(ordinarySource)).toBe(ordinarySource);
+
+    const policy = workspacePolicy(workspace, ["read"]);
+    const afterTool = (
+      policy.hooks![0]!.handlers as {
+        afterTool: (
+          call: { name: string; arguments: Record<string, unknown> },
+          result: ToolExecutionResult,
+        ) => ToolExecutionResult | undefined;
+      }
+    ).afterTool;
+    expect(
+      afterTool(
+        { name: "read", arguments: { path: "src/config.ts" } },
+        { output: [{ type: "text", text: ordinarySource }] },
+      ),
+    ).toBeUndefined();
+
+    // Full log/escalation redaction still redacts generic key/value assignments
+    const fakePassword = ["example", "secret", "value"].join("-");
+    const fullRedacted = redactSecrets(`password: "${fakePassword}"\ntoken=abcdef1234567890`);
+    expect(fullRedacted).not.toContain(fakePassword);
+    expect(fullRedacted).not.toContain("abcdef1234567890");
+    expect(fullRedacted).toContain("[REDACTED]");
   });
 });

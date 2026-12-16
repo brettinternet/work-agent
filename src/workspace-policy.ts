@@ -22,6 +22,7 @@ import {
   ToolTask,
 } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
+import { redactStructuredSecrets } from "./secret-redaction.ts";
 import { isSensitiveRelativePath, sensitivePathGlobs } from "./sensitive-paths.ts";
 import {
   DEFAULT_MAX_BYTES,
@@ -34,6 +35,7 @@ import {
 } from "./text-format.ts";
 
 const PATH_TOOLS = new Set(["read", "grep", "find", "ls", "edit", "write"]);
+const CONTENT_REDACTION_TOOLS = new Set(["read", "grep", "edit"]);
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 const NARROW_NO_BREAK_SPACE = "\u202F";
 const DEFAULT_GREP_LIMIT = 100;
@@ -1036,7 +1038,8 @@ export function workspacePolicy(
         },
         afterTool(call, result): ToolExecutionResult | undefined {
           if (!PATH_TOOLS.has(call.name) || !result.output) return undefined;
-          let blocked = false;
+          let changed = false;
+          const shouldRedactContent = CONTENT_REDACTION_TOOLS.has(call.name);
           const output = result.output.map((item) => {
             if (item.type !== "text") return item;
             const filtered = filterSensitiveToolOutput(
@@ -1045,10 +1048,14 @@ export function workspacePolicy(
               item.text,
               workspace,
             );
-            blocked ||= filtered.blocked;
-            return { ...item, text: filtered.text };
+            changed ||= filtered.blocked;
+            const text = shouldRedactContent
+              ? redactStructuredSecrets(filtered.text)
+              : filtered.text;
+            if (text !== filtered.text) changed = true;
+            return { ...item, text };
           });
-          return blocked ? { ...result, output } : undefined;
+          return changed ? { ...result, output } : undefined;
         },
       }),
     ],
