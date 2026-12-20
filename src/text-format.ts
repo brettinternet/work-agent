@@ -80,12 +80,27 @@ export function truncateHead(content: string, options: TruncationOptions = {}): 
   const outputLinesArr: string[] = [];
   let outputBytesCount = 0;
   let truncatedBy: "lines" | "bytes" = "lines";
+  let lastLinePartial = false;
 
   for (let i = 0; i < lines.length && i < maxLines; i++) {
     const line = lines[i]!;
-    const lineBytes = Buffer.byteLength(line, "utf-8") + (i > 0 ? 1 : 0);
+    const separatorBytes = i > 0 ? 1 : 0;
+    const lineBytes = Buffer.byteLength(line, "utf-8") + separatorBytes;
     if (outputBytesCount + lineBytes > maxBytes) {
       truncatedBy = "bytes";
+      const availableBytes = maxBytes - outputBytesCount - separatorBytes;
+      if (availableBytes > 0) {
+        let partial = "";
+        for (const character of line) {
+          const candidate = partial + character;
+          if (Buffer.byteLength(candidate, "utf-8") > availableBytes) break;
+          partial = candidate;
+        }
+        if (partial.length > 0) {
+          outputLinesArr.push(partial);
+          lastLinePartial = true;
+        }
+      }
       break;
     }
     outputLinesArr.push(line);
@@ -105,7 +120,7 @@ export function truncateHead(content: string, options: TruncationOptions = {}): 
     totalBytes,
     outputLines: outputLinesArr.length,
     outputBytes: Buffer.byteLength(outputContent, "utf-8"),
-    lastLinePartial: false,
+    lastLinePartial,
     firstLineExceedsLimit: false,
     maxLines,
     maxBytes,
